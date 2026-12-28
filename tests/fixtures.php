@@ -3,7 +3,7 @@
 /**
  * @file
  * Smoke test fixtures. Run with `dr php:script`,
- * SMOKE_ACTION=create|status|restrict|delete.
+ * SMOKE_ACTION=create|status|restrict|restrict-slowly|resave|delete.
  *
  * Everything is prefixed "smoke-", and only that is ever deleted.
  */
@@ -18,15 +18,28 @@ if (getenv('SMOKE_ACTION') === 'status') {
   echo $node->get('processing_status')->value;
   return;
 }
-if (getenv('SMOKE_ACTION') === 'restrict') {
+if (getenv('SMOKE_ACTION') === 'resave') {
+  // What the bulk action "Save content" does with the live revision.
+  $manager->getStorage('node')->load(getenv('SMOKE_NID'))->save();
+  return;
+}
+if (in_array(getenv('SMOKE_ACTION'), ['restrict', 'restrict-slowly'], TRUE)) {
   // Publishes a restricted edition through every review step. Prints the
   // revision that was online before.
   $node = $manager->getStorage('node')->load(getenv('SMOKE_NID'));
   echo $node->getRevisionId();
   $node->set('field_access_level', 'restricted');
-  foreach (['draft', 'approved', 'published'] as $state) {
+  foreach (['draft', 'approved'] as $state) {
     $node->set('moderation_state', $state)->save();
   }
+  // The slow one leaves time for somebody else to save before the commit.
+  $transaction = \Drupal::database()->startTransaction();
+  $node->set('moderation_state', 'published')->save();
+  if (getenv('SMOKE_ACTION') === 'restrict-slowly') {
+    echo " waiting\n";
+    sleep(12);
+  }
+  $transaction->commitOrRelease();
   return;
 }
 foreach (['node' => 'title', 'user' => 'name', 'file' => 'filename'] as $type => $key) {

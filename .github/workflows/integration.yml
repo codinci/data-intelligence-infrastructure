@@ -37,7 +37,7 @@ jobs:
       - name: Install from exported configuration
         run: docker compose up -d --build --wait proxy engine-api engine-worker cms-worker
       - name: Configuration matches the export
-        run: docker compose exec -T cms dr config:status | tee /dev/stderr | grep -q 'No differences'
+        run: docker compose exec -T cms dr config:status 2>&1 | tee /dev/stderr | grep 'No differences'
       - name: Smoke test
         run: sh tests/smoke.sh
       - name: Logs
