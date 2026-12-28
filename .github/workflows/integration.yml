@@ -28,10 +28,14 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/data-intelligence-cms
           path: data-intelligence-cms
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/data-intelligence-engine
+          path: data-intelligence-engine
       - name: Create .env
         run: sh scripts/init-env.sh
       - name: Install from exported configuration
-        run: docker compose up -d --build --wait proxy
+        run: docker compose up -d --build --wait proxy engine-api engine-worker cms-worker
       - name: Configuration matches the export
         run: docker compose exec -T cms dr config:status | tee /dev/stderr | grep -q 'No differences'
       - name: Smoke test

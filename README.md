@@ -3,7 +3,7 @@
 The Compose stack, reverse proxy and cross-service tests.
 
 ```sh
-sh scripts/init-env.sh           # once: creates .env with random secrets
+sh scripts/init-env.sh           # creates .env with random secrets; after an update, adds new ones
 docker compose up -d --build
 sh tests/smoke.sh                # creates and removes content named smoke-*
 docker compose logs -f cms
@@ -17,6 +17,13 @@ docker compose down --volumes    # DELETES the database and all documents
 | `cms` (Drupal) | Through the proxy | 512 MB |
 | `cms-init` | Runs once per start, then exits | 512 MB |
 | `mariadb` | Only by the CMS | 384 MB |
+| `cms-worker` | Sends documents to the engine | 320 MB |
+| `engine-api` (FastAPI) | Only by `cms-worker` | 256 MB |
+| `engine-worker` (Celery) | Nothing connects to it | 384 MB |
+| `engine-migrate` | Runs once per start, then exits | 128 MB |
+| `postgres`, `redis` | Only by the engine | 256 MB, 96 MB |
+
+Everything from `cms-worker` down belongs to the `engine` profile. For the CMS alone, empty `COMPOSE_PROFILES` in `.env`.
 
 Change `HTTP_PORT` in `.env` if 8090 is taken. Changing a database password in `.env` does not change it in an existing volume.
 

@@ -11,14 +11,19 @@ for python in python3 python; do "$python" -c '' 2>/dev/null && break; done
 failed=0
 
 fixtures() {
-  docker compose exec -T -e SMOKE_ACTION="$1" cms \
+  docker compose exec -T -e SMOKE_ACTION="$1" -e SMOKE_NID="${2:-}" cms \
     sh -c 'cat > /tmp/fixtures.php && dr --url=http://localhost php:script /tmp/fixtures.php' < tests/fixtures.php
 }
 cleanup() {
   rm -f "$jar" "$jar.out"
+  if [ -n "${ids:-}" ]; then sql "DELETE FROM document WHERE id IN ($ids)" >/dev/null; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
 trap cleanup EXIT
+
+# The engine is optional. Without it the checks at the end are skipped.
+engine=$(docker compose ps --services --status running | grep -x engine-api || true)
+sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
 
 check() { # description, expected, actual
   if [ "$2" = "$3" ]; then
@@ -87,6 +92,43 @@ check "refused publication changes nothing" approved "$(state)"
 submit "$edit" "$jar" node_dataset_edit_form Save "$published"
 check "editor publishes approved content" published "$(state)"
 check "published is public" 200 "$(status "$base/node/$REVIEW_NID")"
+
+if [ -z "$engine" ]; then
+  echo "skip  document processing: the engine is not running"
+else
+  ids="'$PUBLIC_UUID', '$RESTRICTED_UUID', '$REVIEW_UUID'"
+  processed() { # Waits until the CMS knows the result.
+    for _ in $(seq 40); do
+      result=$(fixtures status "$1" | tr -d '[:space:]')
+      case "$result" in completed | failed) break ;; esac
+      sleep 3
+    done
+    echo "$result"
+  }
+  text() { sql "SELECT content FROM section s JOIN document_version v ON v.id = s.version_id WHERE v.document_id = '$1'"; }
+  level() { sql "SELECT access_level FROM document WHERE id = '$1'"; }
+
+  check "public document is processed" completed "$(processed "$PUBLIC_NID")"
+  check "restricted document is processed" completed "$(processed "$RESTRICTED_NID")"
+  check "document published by the editor is processed" completed "$(processed "$REVIEW_NID")"
+  check "extracted text equals the file" "$(printf 'country,year,value\npublic,2020,1.50\npublic,2021,')" "$(text "$PUBLIC_UUID")"
+  check "engine knows the public document is public" public "$(level "$PUBLIC_UUID")"
+  check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
+  check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
+
+  worker_curl() { docker compose exec -T cms-worker curl -s -o /dev/null -w '%{http_code}' "$@"; }
+  check "engine rejects unsigned requests" 401 "$(worker_curl "http://engine-api:8000/v1/documents/$PUBLIC_UUID/status")"
+  check "web server cannot reach the engine" 000 "$(docker compose exec -T cms curl -s -m 5 -o /dev/null -w '%{http_code}' http://engine-api:8000/health || true)"
+  check "web server does not hold the key" "" "$(docker compose exec -T cms printenv INGESTION_SECRET || true)"
+  check "proxy does not expose the engine" 404 "$(status "$base/v1/documents/$PUBLIC_UUID/status")"
+  check "parser has no internet access" blocked "$(docker compose exec -T engine-worker python -c "
+import socket
+try:
+    socket.create_connection(('1.1.1.1', 443), 5)
+    print('open')
+except OSError:
+    print('blocked')" | tr -d '\r')"
+fi
 
 if [ "$failed" -eq 0 ]; then
   echo "All smoke checks passed."

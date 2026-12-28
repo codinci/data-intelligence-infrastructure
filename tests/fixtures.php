@@ -12,6 +12,11 @@ use Drupal\node\Entity\Node;
 use Drupal\user\Entity\User;
 
 $manager = \Drupal::entityTypeManager();
+if (getenv('SMOKE_ACTION') === 'status') {
+  $node = $manager->getStorage('node')->load(getenv('SMOKE_NID'));
+  echo $node->get('processing_status')->value;
+  return;
+}
 foreach (['node' => 'title', 'user' => 'name', 'file' => 'filename'] as $type => $key) {
   $storage = $manager->getStorage($type);
   $ids = $storage->getQuery()->accessCheck(FALSE)->condition($key, 'smoke-', 'STARTS_WITH')->execute();
@@ -33,7 +38,7 @@ $countries = array_values($manager->getStorage('taxonomy_term')->getQuery()
 $directory = 'private://smoke';
 \Drupal::service('file_system')->prepareDirectory($directory, 1);
 foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review'] as $name => $state) {
-  file_put_contents("$directory/smoke-$name.csv", "country,year,value\n");
+  file_put_contents("$directory/smoke-$name.csv", "country,year,value\n$name,2020,1.50\n$name,2021,\n");
   $file = File::create(['uri' => "$directory/smoke-$name.csv", 'filename' => "smoke-$name.csv", 'uid' => 1]);
   $file->setPermanent();
   $file->save();
