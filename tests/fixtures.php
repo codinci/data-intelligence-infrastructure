@@ -21,9 +21,14 @@ if (getenv('SMOKE_ACTION') !== 'create') {
   return;
 }
 
-$account = User::create(['name' => 'smoke-reviewer', 'status' => 1, 'roles' => ['reviewer']]);
-$account->save();
-$out = ['LOGIN' => user_pass_reset_url($account)];
+$out = [];
+foreach (['reviewer', 'editor'] as $role) {
+  $account = User::create(['name' => "smoke-$role", 'status' => 1, 'roles' => [$role]]);
+  $account->save();
+  $out[strtoupper($role) . '_LOGIN'] = user_pass_reset_url($account);
+}
+$countries = array_values($manager->getStorage('taxonomy_term')->getQuery()
+  ->accessCheck(FALSE)->condition('vid', 'country')->sort('tid')->range(0, 2)->execute());
 
 $directory = 'private://smoke';
 \Drupal::service('file_system')->prepareDirectory($directory, 1);
@@ -38,6 +43,12 @@ foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'edi
     'uid' => 1,
     'field_access_level' => $name === 'restricted' ? 'restricted' : 'public',
     'field_document' => $file,
+    // Fill many widgets, so that the edit form has something to get wrong.
+    'field_summary' => "First line.\nSecond line.",
+    'field_authors' => ['A. Author', 'B. Author'],
+    'field_publication_date' => '2025-06-01',
+    'field_source_url' => 'https://example.org/data?a=1&b=2',
+    'field_countries' => $countries,
     'moderation_state' => $state,
   ]);
   $node->save();

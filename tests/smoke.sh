@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 port=$(sed -n 's/^HTTP_PORT=//p' .env)
 base="http://localhost:${port:-8090}"
 jar=$(mktemp)
+# On Windows, python3 can be a stub that only opens the Store.
+for python in python3 python; do "$python" -c '' 2>/dev/null && break; done
+"$python" -c '' || { echo "Python 3 is needed." >&2; exit 1; }
 failed=0
 
 fixtures() {
@@ -12,7 +15,7 @@ fixtures() {
     sh -c 'cat > /tmp/fixtures.php && dr --url=http://localhost php:script /tmp/fixtures.php' < tests/fixtures.php
 }
 cleanup() {
-  rm -f "$jar"
+  rm -f "$jar" "$jar.out"
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
 trap cleanup EXIT
@@ -54,23 +57,36 @@ check "JSON:API hides processing status" 0 "$(echo "$list" | count processing_st
 check "JSON:API restricted item" 403 "$(status "$base/jsonapi/node/dataset/$RESTRICTED_UUID")"
 check "JSON:API is read-only" 405 "$(status -X POST -H 'Content-Type: application/vnd.api+json' -d '{}' "$base/jsonapi/node/dataset")"
 
+sign_in() { rm -f "$jar"; curl -s -L -c "$jar" -b "$jar" -o /dev/null "$(via_proxy "$1")/login"; }
+submit() { "$python" tests/submit_form.py "$@" || echo "submission failed"; }
+state() {
+  docker compose exec -T cms dr php:eval \
+    "\$s = \\Drupal::entityTypeManager()->getStorage('node'); echo \$s->loadRevision(\$s->getLatestRevisionId($REVIEW_NID))->get('moderation_state')->value;" \
+    | tr -d '[:space:]'
+}
+
 # A reviewer approves from the document page, without permission to edit it.
-curl -s -L -c "$jar" -b "$jar" -o /dev/null "$(via_proxy "$LOGIN")/login"
+sign_in "$REVIEWER_LOGIN"
 check "reviewer sees the restricted document" 200 "$(status -b "$jar" "$base/node/$RESTRICTED_NID")"
 check "reviewer cannot edit" 403 "$(status -b "$jar" "$base/node/$REVIEW_NID/edit")"
-form=$(curl -s -b "$jar" "$base/node/$REVIEW_NID" | tr '\n' ' ' \
-  | grep -o '<form[^>]*content-moderation-entity-moderation-form.*' | sed 's#</form>.*##')
-hidden() { echo "$form" | grep -o "name=\"$1\" value=\"[^\"]*\"" | head -1 | sed 's/.*value="\(.*\)"/\1/'; }
-curl -s -b "$jar" -o /dev/null "$base/node/$REVIEW_NID" \
-  --data-urlencode "form_build_id=$(hidden form_build_id)" \
-  --data-urlencode "form_token=$(hidden form_token)" \
-  --data-urlencode "form_id=$(hidden form_id)" \
-  -d new_state=approved -d op=Apply
-state=$(docker compose exec -T cms dr php:eval \
-  "\$s = \\Drupal::entityTypeManager()->getStorage('node'); echo \$s->loadRevision(\$s->getLatestRevisionId($REVIEW_NID))->get('moderation_state')->value;" \
-  | tr -d '[:space:]')
-check "reviewer approves" approved "$state"
+moderation=content_moderation_entity_moderation_form
+submit "$base/node/$REVIEW_NID" "$jar" $moderation Apply new_state=approved reviewed_revision=1 > "$jar.out"
+check "approving an outdated revision is refused" 1 "$(count 'changed after you opened' < "$jar.out")"
+check "refused approval changes nothing" editorial_review "$(state)"
+submit "$base/node/$REVIEW_NID" "$jar" $moderation Apply new_state=approved
+check "reviewer approves" approved "$(state)"
 check "approved is still not public" 403 "$(status "$base/node/$REVIEW_NID")"
+
+# An editor publishes through the full edit form.
+sign_in "$EDITOR_LOGIN"
+edit="$base/node/$REVIEW_NID/edit"
+published='moderation_state[0][state]=published'
+submit "$edit" "$jar" node_dataset_edit_form Save "$published" 'title[0][value]=smoke-altered' > "$jar.out"
+check "editor cannot alter approved content while publishing" 1 "$(count 'exactly as it was reviewed' < "$jar.out")"
+check "refused publication changes nothing" approved "$(state)"
+submit "$edit" "$jar" node_dataset_edit_form Save "$published"
+check "editor publishes approved content" published "$(state)"
+check "published is public" 200 "$(status "$base/node/$REVIEW_NID")"
 
 if [ "$failed" -eq 0 ]; then
   echo "All smoke checks passed."
