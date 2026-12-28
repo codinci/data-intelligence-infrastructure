@@ -1,14 +1,14 @@
 name: nuruiq
 
-# M1 profile: the CMS slice only. Later milestones add their services here
-# behind Compose profiles, so `docker compose up` stays lightweight.
+# The CMS always runs. The "engine" profile adds document processing; it is on
+# unless COMPOSE_PROFILES in .env is empty.
 
 x-cms: &cms
   image: nuruiq/cms:dev
   build:
     context: ../data-intelligence-cms
     target: ${CMS_BUILD_TARGET:-dev}
-  environment:
+  environment: &cms-environment
     APP_ENV: ${APP_ENV:-development}
     DB_HOST: mariadb
     DB_NAME: cms
@@ -26,6 +26,25 @@ x-cms: &cms
     - ../data-intelligence-cms/config/sync:/opt/cms/config/sync
     - ../data-intelligence-cms/web/modules/custom:/opt/cms/web/modules/custom
     - ../data-intelligence-cms/scripts:/opt/cms/scripts:ro
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-engine: &engine
+  image: nuruiq/engine:dev
+  profiles: [engine]
+  build:
+    context: ../data-intelligence-engine
+    target: ${ENGINE_BUILD_TARGET:-prod}
+  environment: &engine-environment
+    ENGINE_DATABASE_URL: postgresql+psycopg://engine:${ENGINE_DB_PASSWORD:-}@postgres/engine
+    ENGINE_REDIS_URL: redis://redis:6379/0
+    ENGINE_INGESTION_KEYS: cms:${INGESTION_SECRET:-}
+  volumes: ["engine-files:/var/lib/engine/files"]
+  # No route out. Files are hostile input, so the parser cannot call home.
+  networks: [engine-data]
+  read_only: true
+  tmpfs: ["/tmp:size=128m"]
+  init: true
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 
@@ -71,6 +90,99 @@ services:
       retries: 12
       start_period: 20s
 
+  # Sends published documents to the engine. The only container with the key.
+  cms-worker:
+    <<: *cms
+    profiles: [engine]
+    environment:
+      <<: *cms-environment
+      ENGINE_URL: http://engine-api:8000
+      INGESTION_KEY_ID: cms
+      INGESTION_SECRET: ${INGESTION_SECRET:-}
+    # Stops after an hour and is started again, which returns leaked memory.
+    command: ["dr", "nuruiq:ingest", "--watch=3600"]
+    init: true
+    networks: [cms-data, integration]
+    mem_limit: 320m
+    restart: unless-stopped
+    depends_on:
+      cms-init: { condition: service_completed_successfully }
+
+  postgres:
+    image: postgres:18.7-alpine
+    profiles: [engine]
+    environment:
+      POSTGRES_DB: engine
+      POSTGRES_USER: engine
+      POSTGRES_PASSWORD: ${ENGINE_DB_PASSWORD:-}
+    command: ["-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    volumes: ["postgres-data:/var/lib/postgresql"]
+    networks: [engine-data]
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      # Over TCP: the first start runs a temporary server on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "engine", "-d", "engine"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8.6.8-alpine
+    profiles: [engine]
+    # Only the task queue. Nothing is written to disk, because jobs live in
+    # PostgreSQL and are announced again.
+    command: ["redis-server", "--save", "", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
+    networks: [engine-data]
+    mem_limit: 96m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  engine-migrate:
+    <<: *engine
+    command: ["alembic", "upgrade", "head"]
+    mem_limit: 128m
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  engine-api:
+    <<: *engine
+    networks: [engine-data, integration]
+    mem_limit: 256m
+    restart: unless-stopped
+    depends_on:
+      engine-migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+      start_period: 20s
+
+  engine-worker:
+    <<: *engine
+    # -B: the scheduler for lost jobs. Run it in exactly one worker.
+    command: ["celery", "-A", "nuruiq_engine.worker", "worker", "-B", "-s", "/tmp/beat", "--concurrency=1", "--loglevel=INFO"]
+    mem_limit: 384m
+    restart: unless-stopped
+    depends_on:
+      engine-migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # Answers only if the worker is connected to Redis and takes tasks.
+      test: ["CMD-SHELL", "celery -A nuruiq_engine.worker inspect ping -d celery@$$HOSTNAME >/dev/null"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+      start_interval: 10s
+
   proxy:
     image: nginx:1.30.9-alpine
     ports: ["127.0.0.1:${HTTP_PORT:-8090}:8080"]
@@ -91,8 +203,15 @@ networks:
   # No route out: only the CMS can reach its database.
   cms-data:
     internal: true
+  engine-data:
+    internal: true
+  # Where the CMS worker meets the engine API. Not reachable from the proxy.
+  integration:
+    internal: true
 
 volumes:
+  postgres-data:
+  engine-files:
   mariadb-data:
   cms-public:
   cms-private:
