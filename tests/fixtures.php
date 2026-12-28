@@ -59,6 +59,7 @@ foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'edi
   $node->save();
   $prefix = strtoupper($name);
   $out[$prefix . '_NID'] = $node->id();
+  $out[$prefix . '_VID'] = $node->getRevisionId();
   $out[$prefix . '_UUID'] = $node->uuid();
   $out[$prefix . '_FILE'] = $file->createFileUrl(FALSE);
 }

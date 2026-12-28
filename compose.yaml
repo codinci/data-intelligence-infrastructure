@@ -130,8 +130,8 @@ services:
   redis:
     image: redis:8.6.8-alpine
     profiles: [engine]
-    # No eviction: losing a nonce would allow a replay. Nothing is written to
-    # disk, because jobs live in PostgreSQL and are announced again.
+    # Only the task queue. Nothing is written to disk, because jobs live in
+    # PostgreSQL and are announced again.
     command: ["redis-server", "--save", "", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
     networks: [engine-data]
     mem_limit: 96m

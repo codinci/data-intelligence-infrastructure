@@ -21,8 +21,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The engine is optional. Without it the checks at the end are skipped.
-engine=$(docker compose ps --services --status running | grep -x engine-api || true)
+# The engine is optional, but if .env asks for it, a stopped engine is a failure.
+engine=$(grep '^COMPOSE_PROFILES=.*engine' .env || true)
 sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
 
 check() { # description, expected, actual
@@ -92,9 +92,11 @@ check "refused publication changes nothing" approved "$(state)"
 submit "$edit" "$jar" node_dataset_edit_form Save "$published"
 check "editor publishes approved content" published "$(state)"
 check "published is public" 200 "$(status "$base/node/$REVIEW_NID")"
+submit "$base/node/$REVIEW_NID/revisions/$REVIEW_VID/revert" "$jar" node_revision_revert_confirm Revert
+check "reverting to an old revision only makes a draft" draft "$(state)"
 
 if [ -z "$engine" ]; then
-  echo "skip  document processing: the engine is not running"
+  echo "skip  document processing: COMPOSE_PROFILES has no engine"
 else
   ids="'$PUBLIC_UUID', '$RESTRICTED_UUID', '$REVIEW_UUID'"
   processed() { # Waits until the CMS knows the result.
@@ -115,6 +117,10 @@ else
   check "engine knows the public document is public" public "$(level "$PUBLIC_UUID")"
   check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
   check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
+
+  docker compose restart redis >/dev/null 2>&1
+  nonce=$(sql "SELECT nonce FROM used_nonce LIMIT 1" | wc -c)
+  check "used nonces survive a restart of Redis" 33 "$((nonce))"
 
   worker_curl() { docker compose exec -T cms-worker curl -s -o /dev/null -w '%{http_code}' "$@"; }
   check "engine rejects unsigned requests" 401 "$(worker_curl "http://engine-api:8000/v1/documents/$PUBLIC_UUID/status")"
