@@ -150,9 +150,10 @@ check "the public edition stays offline" 403 "$(status "$base/node/$REVIEW_NID")
 # Somebody saves the public version again while it is being replaced.
 fixtures restrict-slowly "$PUBLIC_NID" > "$jar.out" &
 until grep -q waiting "$jar.out" || ! kill -0 $! 2>/dev/null; do sleep 1; done
-fixtures resave "$PUBLIC_NID" >/dev/null
+loaded=$(fixtures resave "$PUBLIC_NID" 2>/dev/null | grep -o '^[a-z]*' | head -1)
 wait $!
-check "a simultaneous save does not restore public access" 403 "$(status "$base/node/$PUBLIC_NID")"
+check "a simultaneous save starts from the public version" public "$loaded"
+check "and does not restore public access" 403 "$(status "$base/node/$PUBLIC_NID")"
 
 if [ "$failed" -eq 0 ]; then
   echo "All smoke checks passed."

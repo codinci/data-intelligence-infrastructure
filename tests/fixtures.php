@@ -20,7 +20,10 @@ if (getenv('SMOKE_ACTION') === 'status') {
 }
 if (getenv('SMOKE_ACTION') === 'resave') {
   // What the bulk action "Save content" does with the live revision.
-  $manager->getStorage('node')->load(getenv('SMOKE_NID'))->save();
+  $node = $manager->getStorage('node')->load(getenv('SMOKE_NID'));
+  echo $node->get('field_access_level')->value;
+  touch('/tmp/smoke-loaded');
+  $node->save();
   return;
 }
 if (in_array(getenv('SMOKE_ACTION'), ['restrict', 'restrict-slowly'], TRUE)) {
@@ -32,12 +35,18 @@ if (in_array(getenv('SMOKE_ACTION'), ['restrict', 'restrict-slowly'], TRUE)) {
   foreach (['draft', 'approved'] as $state) {
     $node->set('moderation_state', $state)->save();
   }
-  // The slow one leaves time for somebody else to save before the commit.
+  // The slow one commits after somebody else has loaded the old version and had
+  // time to reach the save.
+  @unlink('/tmp/smoke-loaded');
   $transaction = \Drupal::database()->startTransaction();
   $node->set('moderation_state', 'published')->save();
   if (getenv('SMOKE_ACTION') === 'restrict-slowly') {
     echo " waiting\n";
-    sleep(12);
+    for ($i = 0; $i < 120 && !file_exists('/tmp/smoke-loaded'); $i++) {
+      sleep(1);
+      clearstatcache();
+    }
+    sleep(3);
   }
   $transaction->commitOrRelease();
   return;
