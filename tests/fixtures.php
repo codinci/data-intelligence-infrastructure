@@ -3,7 +3,7 @@
 /**
  * @file
  * Smoke test fixtures. Run with `dr php:script`,
- * SMOKE_ACTION=create|status|restrict|restrict-slowly|resave|delete.
+ * SMOKE_ACTION=create|status|restrict|restrict-slowly|resave|archive|delete.
  *
  * Everything is prefixed "smoke-", and only that is ever deleted.
  */
@@ -24,6 +24,10 @@ if (getenv('SMOKE_ACTION') === 'resave') {
   echo $node->get('field_access_level')->value;
   touch('/tmp/smoke-loaded');
   $node->save();
+  return;
+}
+if (getenv('SMOKE_ACTION') === 'archive') {
+  $manager->getStorage('node')->load(getenv('SMOKE_NID'))->set('moderation_state', 'archived')->save();
   return;
 }
 if (in_array(getenv('SMOKE_ACTION'), ['restrict', 'restrict-slowly'], TRUE)) {

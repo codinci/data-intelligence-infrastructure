@@ -99,10 +99,10 @@ if [ -z "$engine" ]; then
   echo "skip  document processing: COMPOSE_PROFILES has no engine"
 else
   ids="'$PUBLIC_UUID', '$RESTRICTED_UUID', '$REVIEW_UUID'"
-  processed() { # Waits until the CMS knows the result.
+  settled() { # Waits until the CMS knows the result.
     for _ in $(seq 40); do
       result=$(fixtures status "$1" | tr -d '[:space:]')
-      case "$result" in completed | failed) break ;; esac
+      case "$result" in completed | failed | not_submitted) break ;; esac
       sleep 3
     done
     echo "$result"
@@ -110,9 +110,9 @@ else
   text() { sql "SELECT content FROM section s JOIN document_version v ON v.id = s.version_id WHERE v.document_id = '$1'"; }
   level() { sql "SELECT access_level FROM document WHERE id = '$1'"; }
 
-  check "public document is processed" completed "$(processed "$PUBLIC_NID")"
-  check "restricted document is processed" completed "$(processed "$RESTRICTED_NID")"
-  check "document published by the editor is processed" completed "$(processed "$REVIEW_NID")"
+  check "public document is processed" completed "$(settled "$PUBLIC_NID")"
+  check "restricted document is processed" completed "$(settled "$RESTRICTED_NID")"
+  check "document published by the editor is processed" completed "$(settled "$REVIEW_NID")"
   check "extracted text equals the file" "$(printf 'country,year,value\npublic,2020,1.50\npublic,2021,')" "$(text "$PUBLIC_UUID")"
   check "engine knows the public document is public" public "$(level "$PUBLIC_UUID")"
   check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
@@ -156,6 +156,30 @@ loaded=$(fixtures resave "$PUBLIC_NID" 2>/dev/null | grep -o '^[a-z]*' | head -1
 wait $!
 check "a simultaneous save starts from the public version" public "$loaded"
 check "and does not restore public access" 403 "$(status "$base/node/$PUBLIC_NID")"
+
+# What is no longer published leaves the engine: text, jobs and file.
+if [ -n "$engine" ]; then
+  in_engine() { sql "SELECT count(*) FROM document_version WHERE document_id IN ($1)" | tr -d '[:space:]'; }
+  gone() { # Waits until the engine has nothing left.
+    for _ in $(seq 40); do
+      left=$(in_engine "$1")
+      if [ "$left" = 0 ]; then break; fi
+      sleep 3
+    done
+    echo "$left"
+  }
+  stored() { docker compose exec -T engine-api sh -c "test -e /var/lib/engine/files/??/$1 && echo yes || echo no" | tr -d '[:space:]'; }
+  hash=$(sql "SELECT sha256 FROM document_version WHERE document_id = '$RESTRICTED_UUID'" | tr -d '[:space:]')
+  check "engine has the file of the document" yes "$(stored "$hash")"
+  fixtures archive "$RESTRICTED_NID" >/dev/null
+  # First, because the engine answers only after it has tried to delete the file.
+  check "archiving is confirmed by the engine" not_submitted "$(settled "$RESTRICTED_NID")"
+  check "the text has left the engine" 0 "$(in_engine "'$RESTRICTED_UUID'")"
+  check "and so has the file" no "$(stored "$hash")"
+  check "other documents stay in the engine" 2 "$(sql "SELECT count(DISTINCT document_id) FROM document_version WHERE document_id IN ($ids)" | tr -d '[:space:]')"
+  fixtures delete >/dev/null
+  check "deleting removes them as well" 0 "$(gone "$ids")"
+fi
 
 if [ "$failed" -eq 0 ]; then
   echo "All smoke checks passed."
