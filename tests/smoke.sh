@@ -55,10 +55,12 @@ check "unpublished document page" 403 "$(status "$base/node/$REVIEW_NID")"
 check "unpublished document file" 403 "$(status "$(via_proxy "$REVIEW_FILE")")"
 
 list=$(curl -sg "$base/jsonapi/node/dataset?filter[t][condition][path]=title&filter[t][condition][operator]=STARTS_WITH&filter[t][condition][value]=smoke-")
-check "JSON:API lists the public document" 1 "$(echo "$list" | count "$PUBLIC_UUID")"
-check "JSON:API hides the restricted document" 0 "$(echo "$list" | count "$RESTRICTED_UUID")"
-check "JSON:API hides the unpublished document" 0 "$(echo "$list" | count "$REVIEW_UUID")"
-check "JSON:API hides processing status" 0 "$(echo "$list" | count processing_status)"
+# Not echo: some shells turn the "\n" inside the JSON into a new line.
+listed() { printf '%s\n' "$list" | count "$1"; }
+check "JSON:API lists the public document" 1 "$(listed "$PUBLIC_UUID")"
+check "JSON:API hides the restricted document" 0 "$(listed "$RESTRICTED_UUID")"
+check "JSON:API hides the unpublished document" 0 "$(listed "$REVIEW_UUID")"
+check "JSON:API hides processing status" 0 "$(listed processing_status)"
 check "JSON:API restricted item" 403 "$(status "$base/jsonapi/node/dataset/$RESTRICTED_UUID")"
 check "JSON:API is read-only" 405 "$(status -X POST -H 'Content-Type: application/vnd.api+json' -d '{}' "$base/jsonapi/node/dataset")"
 
