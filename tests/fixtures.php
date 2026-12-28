@@ -2,7 +2,8 @@
 
 /**
  * @file
- * Smoke test fixtures. Run with `dr php:script`, SMOKE_ACTION=create|delete.
+ * Smoke test fixtures. Run with `dr php:script`,
+ * SMOKE_ACTION=create|status|restrict|delete.
  *
  * Everything is prefixed "smoke-", and only that is ever deleted.
  */
@@ -15,6 +16,17 @@ $manager = \Drupal::entityTypeManager();
 if (getenv('SMOKE_ACTION') === 'status') {
   $node = $manager->getStorage('node')->load(getenv('SMOKE_NID'));
   echo $node->get('processing_status')->value;
+  return;
+}
+if (getenv('SMOKE_ACTION') === 'restrict') {
+  // Publishes a restricted edition through every review step. Prints the
+  // revision that was online before.
+  $node = $manager->getStorage('node')->load(getenv('SMOKE_NID'));
+  echo $node->getRevisionId();
+  $node->set('field_access_level', 'restricted');
+  foreach (['draft', 'approved', 'published'] as $state) {
+    $node->set('moderation_state', $state)->save();
+  }
   return;
 }
 foreach (['node' => 'title', 'user' => 'name', 'file' => 'filename'] as $type => $key) {

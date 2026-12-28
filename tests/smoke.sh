@@ -92,8 +92,6 @@ check "refused publication changes nothing" approved "$(state)"
 submit "$edit" "$jar" node_dataset_edit_form Save "$published"
 check "editor publishes approved content" published "$(state)"
 check "published is public" 200 "$(status "$base/node/$REVIEW_NID")"
-submit "$base/node/$REVIEW_NID/revisions/$REVIEW_VID/revert" "$jar" node_revision_revert_confirm Revert
-check "reverting to an old revision only makes a draft" draft "$(state)"
 
 if [ -z "$engine" ]; then
   echo "skip  document processing: COMPOSE_PROFILES has no engine"
@@ -135,6 +133,19 @@ try:
 except OSError:
     print('blocked')" | tr -d '\r')"
 fi
+
+# The document gets a second, restricted edition. The editor then brings back
+# the first one, which was public, with each of the forms that core has.
+first=$(fixtures restrict "$REVIEW_NID" | tr -d '[:space:]')
+check "second edition is online" published "$(state)"
+check "second edition is restricted" 403 "$(status "$base/node/$REVIEW_NID")"
+revert="$base/node/$REVIEW_NID/revisions/$first/revert"
+submit "$revert" "$jar" node_revision_revert_confirm Revert
+check "reverting to an old revision only makes a draft" draft "$(state)"
+fixtures restrict "$REVIEW_NID" >/dev/null
+submit "$revert/en" "$jar" node_revision_revert_translation_confirm Revert
+check "so does reverting a translation" draft "$(state)"
+check "the public edition stays offline" 403 "$(status "$base/node/$REVIEW_NID")"
 
 if [ "$failed" -eq 0 ]; then
   echo "All smoke checks passed."
