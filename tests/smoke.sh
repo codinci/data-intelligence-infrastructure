@@ -16,7 +16,6 @@ fixtures() {
 }
 cleanup() {
   rm -f "$jar" "$jar.out"
-  if [ -n "${ids:-}" ]; then sql "DELETE FROM document WHERE id IN ($ids)" >/dev/null; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
 trap cleanup EXIT
@@ -177,6 +176,15 @@ if [ -n "$engine" ]; then
   check "the text has left the engine" 0 "$(in_engine "'$RESTRICTED_UUID'")"
   check "and so has the file" no "$(stored "$hash")"
   check "other documents stay in the engine" 2 "$(sql "SELECT count(DISTINCT document_id) FROM document_version WHERE document_id IN ($ids)" | tr -d '[:space:]')"
+
+  # Withdrawn and published again before the worker could tell the engine.
+  docker compose stop cms-worker >/dev/null 2>&1
+  fixtures archive "$PUBLIC_NID" >/dev/null
+  fixtures restrict "$PUBLIC_NID" >/dev/null
+  docker compose start cms-worker >/dev/null 2>&1
+  check "a new edition is processed" completed "$(settled "$PUBLIC_NID")"
+  check "and nothing older is left" "1|restricted" "$(sql "SELECT count(*), min(access_level) FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.id = '$PUBLIC_UUID'")"
+
   fixtures delete >/dev/null
   check "deleting removes them as well" 0 "$(gone "$ids")"
 fi
