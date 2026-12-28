@@ -1,0 +1,41 @@
+name: Integration
+
+# Installs the whole stack from nothing and tests it through the proxy.
+# The service repositories must have the same owner as this one. While they are
+# private, checkout needs a token with read access to them.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: data-intelligence-infrastructure
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: data-intelligence-infrastructure
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/data-intelligence-cms
+          path: data-intelligence-cms
+      - name: Create .env
+        run: sh scripts/init-env.sh
+      - name: Install from exported configuration
+        run: docker compose up -d --build --wait proxy
+      - name: Configuration matches the export
+        run: docker compose exec -T cms dr config:status | tee /dev/stderr | grep -q 'No differences'
+      - name: Smoke test
+        run: sh tests/smoke.sh
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 200
