@@ -114,6 +114,9 @@ else
   check "restricted document is processed" completed "$(settled "$RESTRICTED_NID")"
   check "document published by the editor is processed" completed "$(settled "$REVIEW_NID")"
   check "extracted text equals the file" "$(printf 'country,year,value\npublic,2020,1.50\npublic,2021,')" "$(text "$PUBLIC_UUID")"
+  check "Word document is processed" completed "$(settled "$WORD_NID")"
+  check "Word text keeps its heading and place" '["Rivers"]|1|2|Rivers The level was 1.50 m.' \
+    "$(sql "SELECT headings, block_start, block_end, replace(content, E'\\n\\n', ' ') FROM section s JOIN document_version v ON v.id = s.version_id WHERE v.document_id = '$WORD_UUID'")"
   check "engine knows the public document is public" public "$(level "$PUBLIC_UUID")"
   check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
   check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
