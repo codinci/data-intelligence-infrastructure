@@ -75,9 +75,30 @@ $countries = array_values($manager->getStorage('taxonomy_term')->getQuery()
 
 $directory = 'private://smoke';
 \Drupal::service('file_system')->prepareDirectory($directory, 1);
-foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review'] as $name => $state) {
-  file_put_contents("$directory/smoke-$name.csv", "country,year,value\n$name,2020,1.50\n$name,2021,\n");
-  $file = File::create(['uri' => "$directory/smoke-$name.csv", 'filename' => "smoke-$name.csv", 'uid' => 1]);
+
+/**
+ * Writes the smallest Word file with a heading and a sentence.
+ */
+function smoke_word_file(string $path): void {
+  $schemas = 'http://schemas.openxmlformats.org';
+  $word = "$schemas/wordprocessingml/2006/main";
+  $zip = new ZipArchive();
+  $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+  $zip->addFromString('_rels/.rels', "<Relationships xmlns='$schemas/package/2006/relationships'><Relationship Id='r1' Type='$schemas/officeDocument/2006/relationships/officeDocument' Target='word/document.xml'/></Relationships>");
+  $zip->addFromString('word/document.xml', "<w:document xmlns:w='$word'><w:body><w:p><w:pPr><w:outlineLvl w:val='0'/></w:pPr><w:r><w:t>Rivers</w:t></w:r></w:p><w:p><w:r><w:t>The level was 1.50 m.</w:t></w:r></w:p></w:body></w:document>");
+  $zip->close();
+}
+
+foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review', 'word' => 'published'] as $name => $state) {
+  $file_name = $name === 'word' ? 'smoke-word.docx' : "smoke-$name.csv";
+  if ($name === 'word') {
+    smoke_word_file('/tmp/smoke.docx');
+    copy('/tmp/smoke.docx', "$directory/$file_name");
+  }
+  else {
+    file_put_contents("$directory/$file_name", "country,year,value\n$name,2020,1.50\n$name,2021,\n");
+  }
+  $file = File::create(['uri' => "$directory/$file_name", 'filename' => $file_name, 'uid' => 1]);
   $file->setPermanent();
   $file->save();
   $node = Node::create([

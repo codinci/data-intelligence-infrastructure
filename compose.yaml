@@ -169,7 +169,8 @@ services:
     <<: *engine
     # -B: the scheduler for lost jobs. Run it in exactly one worker.
     command: ["celery", "-A", "nuruiq_engine.worker", "worker", "-B", "-s", "/tmp/beat", "--concurrency=1", "--loglevel=INFO"]
-    mem_limit: 384m
+    # Room for the main process, the scheduler, and one task at its own limit.
+    mem_limit: 512m
     restart: unless-stopped
     depends_on:
       engine-migrate: { condition: service_completed_successfully }

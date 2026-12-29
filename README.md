@@ -19,7 +19,7 @@ docker compose down --volumes    # DELETES the database and all documents
 | `mariadb` | Only by the CMS | 384 MB |
 | `cms-worker` | Sends documents to the engine | 320 MB |
 | `engine-api` (FastAPI) | Only by `cms-worker` | 256 MB |
-| `engine-worker` (Celery) | Nothing connects to it | 384 MB |
+| `engine-worker` (Celery) | Nothing connects to it | 512 MB |
 | `engine-migrate` | Runs once per start, then exits | 128 MB |
 | `postgres`, `redis` | Only by the engine | 256 MB, 96 MB |
 
