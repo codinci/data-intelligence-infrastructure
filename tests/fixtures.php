@@ -89,11 +89,42 @@ function smoke_word_file(string $path): void {
   $zip->close();
 }
 
-foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review', 'word' => 'published'] as $name => $state) {
-  $file_name = $name === 'word' ? 'smoke-word.docx' : "smoke-$name.csv";
+/**
+ * Writes a PDF file of two pages. The second has a name under a black bar.
+ */
+function smoke_pdf_file(string $path): void {
+  $pages = [
+    'BT /F 12 Tf 72 700 Td (The level was 1.50 m.) Tj ET',
+    'BT /F 12 Tf 72 700 Td (Measured by) Tj 80 0 Td (SECRET) Tj ET 150 695 60 16 re f',
+  ];
+  $objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  ];
+  foreach ($pages as $content) {
+    $objects[] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 3 0 R >> >> /Contents ' . (count($objects) + 2) . ' 0 R >>';
+    $objects[] = '<< /Length ' . strlen($content) . " >>\nstream\n$content\nendstream";
+  }
+  $pdf = "%PDF-1.7\n";
+  $places = '';
+  foreach ($objects as $index => $object) {
+    $places .= sprintf("%010d 00000 n \n", strlen($pdf));
+    $pdf .= ($index + 1) . " 0 obj\n$object\nendobj\n";
+  }
+  $size = count($objects) + 1;
+  $pdf .= "xref\n0 $size\n0000000000 65535 f \n{$places}trailer\n<< /Size $size /Root 1 0 R >>\nstartxref\n" . strlen($pdf) . "\n%%EOF\n";
+  file_put_contents($path, $pdf);
+}
+
+foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review', 'word' => 'published', 'pdf' => 'published'] as $name => $state) {
+  $file_name = "smoke-$name." . (['word' => 'docx', 'pdf' => 'pdf'][$name] ?? 'csv');
   if ($name === 'word') {
     smoke_word_file('/tmp/smoke.docx');
     copy('/tmp/smoke.docx', "$directory/$file_name");
+  }
+  elseif ($name === 'pdf') {
+    smoke_pdf_file("$directory/$file_name");
   }
   else {
     file_put_contents("$directory/$file_name", "country,year,value\n$name,2020,1.50\n$name,2021,\n");

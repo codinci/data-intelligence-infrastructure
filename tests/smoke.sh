@@ -117,6 +117,11 @@ else
   check "Word document is processed" completed "$(settled "$WORD_NID")"
   check "Word text keeps its heading and place" '["Rivers"]|1|2|Rivers The level was 1.50 m.' \
     "$(sql "SELECT headings, block_start, block_end, replace(content, E'\\n\\n', ' ') FROM section s JOIN document_version v ON v.id = s.version_id WHERE v.document_id = '$WORD_UUID'")"
+  check "PDF document is processed" completed "$(settled "$PDF_NID")"
+  check "PDF text keeps its pages, without what a black bar covers" '1 The level was 1.50 m./2 Measured by' \
+    "$(sql "SELECT string_agg(page || ' ' || trim(content), '/' ORDER BY page) FROM section s JOIN document_version v ON v.id = s.version_id WHERE v.document_id = '$PDF_UUID'")"
+  check "PDF reports the covered text" '["hidden_text"]' \
+    "$(sql "SELECT warnings FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id = '$PDF_UUID'")"
   check "engine knows the public document is public" public "$(level "$PUBLIC_UUID")"
   check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
   check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
