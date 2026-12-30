@@ -126,6 +126,19 @@ else
   check "engine knows the restricted document is restricted" restricted "$(level "$RESTRICTED_UUID")"
   check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
 
+  # An editor has a document processed again, also after the engine lost its file.
+  jobs() { sql "SELECT count(*), count(DISTINCT v.id), min(j.status), max(j.status) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id = '$WORD_UUID'"; }
+  again() { submit "$base/admin/content/documents/$WORD_NID/process" "$jar" nuruiq_ingestion_process_again 'Process again'; }
+  check "the editor sees how documents are processed" 200 "$(status -b "$jar" "$base/admin/content/documents")"
+  check "the public does not" 403 "$(status "$base/admin/content/documents")"
+  again
+  check "a document is processed again" completed "$(settled "$WORD_NID")"
+  check "by a second job" "2|1|completed|completed" "$(jobs)"
+  docker compose exec -T engine-worker sh -c "rm /var/lib/engine/files/??/$(sql "SELECT sha256 FROM document_version WHERE document_id = '$WORD_UUID'" | tr -d '[:space:]')"
+  again
+  check "a file that the engine lost is sent again" completed "$(settled "$WORD_NID")"
+  check "and read by a third job" "3|1|completed|completed" "$(jobs)"
+
   docker compose restart redis >/dev/null 2>&1
   nonce=$(sql "SELECT nonce FROM used_nonce LIMIT 1" | wc -c)
   check "used nonces survive a restart of Redis" 33 "$((nonce))"
