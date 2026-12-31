@@ -246,6 +246,9 @@ else
       check "and its source opens the file" 200 "$(status -L "$portal/documents/dataset/$FOREST_UUID/source")"
       check "but not that of the restricted report" 404 "$(status -L "$portal/documents/dataset/$RIVAL_UUID/source")"
       check "the overview has what the domain pack chose" yes "$(on /overview 'Forest as a share of the land area')"
+      # Kenya has 500 ha from a public report, and 600 from a restricted one.
+      compared=$(curl -s "$portal/compare?measure=environment.forest_cover.area&country=KE")
+      check "the comparison shows the public figure, and no contradiction with a restricted one" yes "$(case "$compared" in *'Sources disagree'*) echo leak ;; *'Kenya: 500 (2020)'*) echo yes ;; *) echo no ;; esac)"
       check "the portal does not reach a database" closed "$(docker compose exec -T web node -e "
         const nets = ['mariadb:3306', 'postgres:5432', 'opensearch:9200'].map((one) => one.split(':'));
         Promise.any(nets.map(([host, port]) => new Promise((yes, no) => {
