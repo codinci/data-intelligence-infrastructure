@@ -25,6 +25,8 @@ trap cleanup EXIT
 # The engine is optional, but if .env asks for it, a stopped engine is a failure.
 engine=$(grep '^COMPOSE_PROFILES=.*engine' .env || true)
 search=$(grep '^COMPOSE_PROFILES=.*search' .env || true)
+web=$(grep '^COMPOSE_PROFILES=.*web' .env || true)
+portal="http://localhost:$(sed -n 's/^PORTAL_PORT=//p' .env)"
 sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
 
 check() { # description, expected, actual
@@ -214,6 +216,26 @@ else
     check "no document waits for the index" 0 "$waiting"
     check "no search finds the text of a restricted report" "0||" "$(found 600)"
     check "nor its title" "0||" "$(found restricted)"
+    if [ -z "$web" ]; then
+      echo "skip  portal: COMPOSE_PROFILES has no web"
+    else
+      on() { # Whether a page of the portal has a text.
+        case "$(curl -s "$portal$1")" in *"$2"*) echo yes ;; *) echo no ;; esac
+      }
+      check "the portal finds the report" yes "$(on '/?q=forest+area' smoke-forest)"
+      check "and the page and lines it is from" yes "$(on '/?q=forest+area' 'Rows 1–3')"
+      check "but no restricted one" no "$(on '/?q=600' smoke-rival)"
+      check "nor in the list of all" no "$(on '/' smoke-rival)"
+      check "which has the public ones" yes "$(on '/' smoke-pdf)"
+      check "a document has a page" yes "$(on "/documents/dataset/$FOREST_UUID" 'smoke-forest.csv')"
+      check "a restricted one has none" 404 "$(status "$portal/documents/dataset/$RIVAL_UUID")"
+      check "which does not say that it exists" no "$(on "/documents/dataset/$RIVAL_UUID" smoke-rival)"
+      check "the portal does not reach a database" closed "$(docker compose exec -T web node -e "
+        const nets = ['mariadb:3306', 'postgres:5432', 'opensearch:9200'].map((one) => one.split(':'));
+        Promise.any(nets.map(([host, port]) => new Promise((yes, no) => {
+          require('net').connect(port, host, yes).on('error', no).setTimeout(5000, no);
+        }))).then(() => console.log('open'), () => console.log('closed')).finally(() => process.exit());" | tr -d '\r')"
+    fi
     # Paused, or it could have built a new one before we look.
     worker_paused=1
     docker compose pause engine-worker >/dev/null 2>&1
