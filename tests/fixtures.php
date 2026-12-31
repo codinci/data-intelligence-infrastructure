@@ -61,6 +61,11 @@ foreach (['node' => 'title', 'user' => 'name', 'file' => 'filename'] as $type =>
   $storage->delete($storage->loadMultiple($ids));
 }
 if (getenv('SMOKE_ACTION') !== 'create') {
+  foreach (['/tmp/smoke.docx', '/tmp/smoke-loaded'] as $path) {
+    if (file_exists($path)) {
+      unlink($path);
+    }
+  }
   return;
 }
 

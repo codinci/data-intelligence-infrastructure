@@ -129,17 +129,17 @@ else
   check "each publication was processed once" "3|3" "$(sql "SELECT count(*), sum(attempts) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id IN ($ids)")"
 
   # An editor has a document processed again, also after the engine lost its file.
-  jobs() { sql "SELECT count(*), count(DISTINCT v.id), min(j.status), max(j.status) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id = '$WORD_UUID'"; }
+  jobs() { sql "SELECT count(*), count(DISTINCT v.id), min(j.status), max(j.status) FROM processing_job j JOIN document_version v ON v.id = j.version_id WHERE v.document_id = '$1'"; }
   again() { submit "$base/admin/content/documents/$WORD_NID/process" "$jar" nuruiq_ingestion_process_again 'Process again'; }
   check "the editor sees how documents are processed" 200 "$(status -b "$jar" "$base/admin/content/documents")"
   check "the public does not" 403 "$(status "$base/admin/content/documents")"
   again
   check "a document is processed again" completed "$(settled "$WORD_NID")"
-  check "by a second job" "2|1|completed|completed" "$(jobs)"
+  check "by a second job" "2|1|completed|completed" "$(jobs "$WORD_UUID")"
   docker compose exec -T engine-worker sh -c "rm /var/lib/engine/files/??/$(sql "SELECT sha256 FROM document_version WHERE document_id = '$WORD_UUID'" | tr -d '[:space:]')"
   again
   check "a file that the engine lost is sent again" completed "$(settled "$WORD_NID")"
-  check "and read by a third job" "3|1|completed|completed" "$(jobs)"
+  check "and read by a third job" "3|1|completed|completed" "$(jobs "$WORD_UUID")"
 
   # Figures: found once, checked by a person, and never shown to those who may not see them.
   figure() { sql "SELECT string_agg(concat_ws(' ', o.indicator_key, o.measure_key, trim_scale(o.value), o.unit, o.period, o.place_code, o.status), '/') FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id = '$FOREST_UUID'"; }
@@ -156,14 +156,23 @@ else
     echo no
   }
   cp "$jar" "$jar.editor"
-  sign_in "$RESEARCHER_LOGIN"
-  check "a researcher sees the figure" yes "$(shows '500 ha' 20)"
-  check "but not that a restricted report says something else" no "$(shows '600 ha')"
-  check "and cannot decide" no "$(shows 'value="Confirm"')"
-  check "the public does not see the page" 403 "$(status "$figures")"
+  # First somebody who may see the contradiction. Until it is there, that others do not see
+  # it proves nothing.
   cp "$jar.reviewer" "$jar"
   check "a reviewer sees the contradiction" yes "$(shows '600 ha' 20)"
-  id=$(sql "SELECT o.id FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id = '$FOREST_UUID'" | tr -d '[:space:]')
+  check "and in which report it is" yes "$(shows 'smoke-rival')"
+  sign_in "$RESEARCHER_LOGIN"
+  check "a researcher may see the page" 200 "$(status -b "$jar" "$figures?show=all")"
+  check "and the figure" yes "$(shows '500 ha')"
+  for secret in '600 ha' smoke-rival 'Another document says'; do
+    check "but not that a restricted report disagrees: $secret" no "$(shows "$secret")"
+  done
+  check "and has no button to confirm" no "$(shows 'value="Confirm"')"
+  check "nor to reject" no "$(shows 'value="Reject"')"
+  check "the public does not see the page" 403 "$(status "$figures")"
+  cp "$jar.reviewer" "$jar"
+  figure_id() { sql "SELECT o.id FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id = '$FOREST_UUID'" | tr -d '[:space:]'; }
+  id=$(figure_id)
   submit "$figures?show=all" "$jar" nuruiq_ingestion_figures Confirm "figures[$id]=$id" confirmed=Confirm
   for _ in $(seq 20); do
     case "$(figure)" in *confirmed) break ;; esac
@@ -173,6 +182,8 @@ else
   cp "$jar.editor" "$jar"
   submit "$base/admin/content/documents/$FOREST_NID/process" "$jar" nuruiq_ingestion_process_again 'Process again'
   check "the report is read again" completed "$(settled "$FOREST_NID")"
+  check "by a second job as well" "2|1|completed|completed" "$(jobs "$FOREST_UUID")"
+  check "which gives the figure a new ID" yes "$([ "$(figure_id)" != "$id" ] && echo yes || echo no)"
   check "and the decision still holds" "$found confirmed" "$(figure)"
 
   docker compose restart redis >/dev/null 2>&1
@@ -182,7 +193,7 @@ else
   worker_curl() { docker compose exec -T cms-worker curl -s -o /dev/null -w '%{http_code}' "$@"; }
   check "engine rejects unsigned requests" 401 "$(worker_curl "http://engine-api:8000/v1/documents/$PUBLIC_UUID/status")"
   check "web server cannot reach the engine" 000 "$(docker compose exec -T cms curl -s -m 5 -o /dev/null -w '%{http_code}' http://engine-api:8000/health || true)"
-  check "web server does not hold the key" "" "$(docker compose exec -T cms printenv INGESTION_SECRET || true)"
+  check "web server does not hold the key" no "$(docker compose exec -T cms sh -c 'if [ -n "${INGESTION_SECRET:-}" ]; then echo yes; else echo no; fi' | tr -d '\r')"
   check "proxy does not expose the engine" 404 "$(status "$base/v1/documents/$PUBLIC_UUID/status")"
   check "parser has no internet access" blocked "$(docker compose exec -T engine-worker python -c "
 import socket
@@ -245,9 +256,14 @@ if [ -n "$engine" ]; then
   check "a new edition is processed" completed "$(settled "$PUBLIC_NID")"
   check "and nothing older is left" "1|restricted" "$(sql "SELECT count(*), min(access_level) FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.id = '$PUBLIC_UUID'")"
 
+  # Without the versions, nothing would tell whose figures are left.
+  versions=$(sql "SELECT string_agg(id::text, ',') FROM document_version WHERE document_id IN ('$FOREST_UUID', '$RIVAL_UUID')" | tr -d '[:space:]')
+  figures_left() { sql "SELECT count(*) FROM observation WHERE version_id IN ($versions)" | tr -d '[:space:]'; }
+  check "both reports have a figure" 2 "$(figures_left)"
   fixtures delete >/dev/null
   check "deleting removes them as well" 0 "$(gone "$ids, '$FOREST_UUID', '$RIVAL_UUID'")"
-  check "with their figures" 0 "$(sql "SELECT count(*) FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id IN ('$FOREST_UUID', '$RIVAL_UUID')" | tr -d '[:space:]')"
+  check "with their figures" 0 "$(figures_left)"
+  check "and what was decided about them" 0 "$(sql "SELECT count(*) FROM observation_review WHERE document_id = '$FOREST_UUID'" | tr -d '[:space:]')"
 fi
 
 if [ "$failed" -eq 0 ]; then
