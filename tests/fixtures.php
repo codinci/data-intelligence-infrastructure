@@ -61,11 +61,16 @@ foreach (['node' => 'title', 'user' => 'name', 'file' => 'filename'] as $type =>
   $storage->delete($storage->loadMultiple($ids));
 }
 if (getenv('SMOKE_ACTION') !== 'create') {
+  foreach (['/tmp/smoke.docx', '/tmp/smoke-loaded'] as $path) {
+    if (file_exists($path)) {
+      unlink($path);
+    }
+  }
   return;
 }
 
 $out = [];
-foreach (['reviewer', 'editor'] as $role) {
+foreach (['reviewer', 'editor', 'researcher'] as $role) {
   $account = User::create(['name' => "smoke-$role", 'status' => 1, 'roles' => [$role]]);
   $account->save();
   $out[strtoupper($role) . '_LOGIN'] = user_pass_reset_url($account);
@@ -117,7 +122,7 @@ function smoke_pdf_file(string $path): void {
   file_put_contents($path, $pdf);
 }
 
-foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review', 'word' => 'published', 'pdf' => 'published'] as $name => $state) {
+foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'editorial_review', 'word' => 'published', 'pdf' => 'published', 'rival' => 'published', 'forest' => 'published'] as $name => $state) {
   $file_name = "smoke-$name." . (['word' => 'docx', 'pdf' => 'pdf'][$name] ?? 'csv');
   if ($name === 'word') {
     smoke_word_file('/tmp/smoke.docx');
@@ -125,6 +130,11 @@ foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'edi
   }
   elseif ($name === 'pdf') {
     smoke_pdf_file("$directory/$file_name");
+  }
+  elseif ($name === 'rival' || $name === 'forest') {
+    // Two reports that contradict each other. The first is restricted.
+    $area = $name === 'rival' ? 600 : 500;
+    file_put_contents("$directory/$file_name", "Country,Year,Forest area (ha)\nKenya,2020,$area\nUganda,2020,..\n");
   }
   else {
     file_put_contents("$directory/$file_name", "country,year,value\n$name,2020,1.50\n$name,2021,\n");
@@ -136,7 +146,7 @@ foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'edi
     'type' => 'dataset',
     'title' => "smoke-$name",
     'uid' => 1,
-    'field_access_level' => $name === 'restricted' ? 'restricted' : 'public',
+    'field_access_level' => in_array($name, ['restricted', 'rival'], TRUE) ? 'restricted' : 'public',
     'field_document' => $file,
     // Fill many widgets, so that the edit form has something to get wrong.
     'field_summary' => "First line.\nSecond line.",
