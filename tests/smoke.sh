@@ -26,7 +26,8 @@ trap cleanup EXIT
 engine=$(grep '^COMPOSE_PROFILES=.*engine' .env || true)
 search=$(grep '^COMPOSE_PROFILES=.*search' .env || true)
 web=$(grep '^COMPOSE_PROFILES=.*web' .env || true)
-portal="http://localhost:$(sed -n 's/^PORTAL_PORT=//p' .env)"
+portal_port=$(sed -n 's/^PORTAL_PORT=//p' .env)
+portal="http://localhost:${portal_port:-8091}"
 sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
 
 check() { # description, expected, actual
@@ -224,7 +225,9 @@ else
       }
       check "the portal finds the report" yes "$(on '/?q=forest+area' smoke-forest)"
       check "and the page and lines it is from" yes "$(on '/?q=forest+area' 'Rows 1–3')"
-      check "but no restricted one" no "$(on '/?q=600' smoke-rival)"
+      # Otherwise a portal that does not answer would pass the next one.
+      check "and nothing for a figure of the restricted one" yes "$(on '/?q=600' 'Nothing found')"
+      check "nor its name" no "$(on '/?q=600' smoke-rival)"
       check "nor in the list of all" no "$(on '/' smoke-rival)"
       check "which has the public ones" yes "$(on '/' smoke-pdf)"
       check "a document has a page" yes "$(on "/documents/dataset/$FOREST_UUID" 'smoke-forest.csv')"
