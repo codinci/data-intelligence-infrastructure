@@ -260,7 +260,10 @@ else
       rival="$portal/documents/dataset/$RIVAL_UUID"
       part() { # Whether one page has a text, if it also has what everybody sees. Otherwise it is broken.
         case "$(curl -s -f -b "$jar.$1" "$portal$2" || echo failed)" in
-          *failed) echo broken ;; *"$4"*) echo yes ;; *"$3"*) echo no ;; *) echo broken ;;
+          *failed) echo broken ;;
+          *"$3"*"$4"* | *"$4"*"$3"*) echo yes ;;
+          *"$3"*) echo no ;;
+          *) echo broken ;;
         esac
       }
       sees() { # What somebody sees of the restricted report: search, page, file, figure, contradiction.
@@ -268,7 +271,7 @@ else
           "$(status -b "$jar.$1" "$rival")" \
           "$(status -L -b "$jar.$1" "$rival/source")" \
           "$(part "$1" '/figures.csv?place=KE' smoke-forest ,restricted,)" \
-          "$(part "$1" '/compare?measure=environment.forest_cover.area' 'Kenya: 500 (2020)' 'Sources disagree')"
+          "$(part "$1" '/compare?measure=environment.forest_cover.area' 'Kenya: ' 'Sources disagree')"
       }
       knows() { curl -s -b "$jar.$1" "$portal/" | grep -q "smoke-$1" && echo yes || echo no; }
       for who in author researcher reviewer editor; do

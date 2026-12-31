@@ -17,7 +17,7 @@ while IFS= read -r line; do
   name=${line%%=*}
   if grep -q "^$name=" .env; then
     # Somebody may have emptied it on purpose, so it stays that way.
-    case "$line" in *=) if grep -q "^$name=$" .env; then empty="$empty $name"; fi ;; esac
+    case "$line" in *=) if grep -Eq "^$name=(\"\"|'')?$" .env; then empty="$empty $name"; fi ;; esac
     continue
   fi
   case "$line" in
