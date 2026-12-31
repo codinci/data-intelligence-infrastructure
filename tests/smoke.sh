@@ -239,7 +239,9 @@ else
       row=$(curl -s "$portal/figures.csv" | grep smoke-forest | tr -d '\r')
       check "the figure is public, with its place and year" yes "$(case "$row" in *'Forest area,500,ha,Kenya,KE,2020,'*) echo yes ;; *) echo "$row" ;; esac)"
       check "and who checked it, but not that a restricted report disagrees" yes "$(case "$row" in *,person,) echo yes ;; *) echo "$row" ;; esac)"
-      check "no figure of the restricted report is there" 0 "$(curl -s "$portal/figures.csv?place=KE" | grep -c '600,ha\|smoke-rival')"
+      # The public one has to be there, or an outage would pass.
+      table=$(curl -s "$portal/figures.csv?place=KE")
+      check "no figure of the restricted report is there" yes "$(case "$table" in *600,ha* | *smoke-rival*) echo leak ;; *smoke-forest*) echo yes ;; *) echo "$table" ;; esac)"
       check "the page of the document shows the figure" yes "$(on "/documents/dataset/$FOREST_UUID" 'class="figures"')"
       check "and its source opens the file" 200 "$(status -L "$portal/documents/dataset/$FOREST_UUID/source")"
       check "but not that of the restricted report" 404 "$(status -L "$portal/documents/dataset/$RIVAL_UUID/source")"
