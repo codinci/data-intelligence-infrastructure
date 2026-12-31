@@ -1,7 +1,7 @@
 name: nuruiq
 
-# The CMS always runs. The profile "engine" adds document processing, and "search"
-# adds OpenSearch. COMPOSE_PROFILES in .env turns them on.
+# The CMS always runs. The profile "engine" adds document processing, "search"
+# adds OpenSearch, and "web" the portal. COMPOSE_PROFILES in .env turns them on.
 
 x-cms: &cms
   image: nuruiq/cms:dev
@@ -215,9 +215,39 @@ services:
       start_period: 60s
       start_interval: 10s
 
+  # Only its server talks to the engine and the CMS, never a browser.
+  web:
+    image: nuruiq/web:${WEB_BUILD_TARGET:-prod}
+    profiles: [web]
+    build:
+      context: ../data-intelligence-web
+      target: ${WEB_BUILD_TARGET:-prod}
+    environment:
+      ENGINE_URL: http://engine-api:8000
+      PORTAL_KEY_ID: portal
+      PORTAL_SECRET: ${PORTAL_SECRET:-}
+      CMS_URL: http://cms:8080
+      CMS_PUBLIC_URL: ${CMS_PUBLIC_URL:-http://localhost:${HTTP_PORT:-8090}}
+    networks: [edge, integration]
+    read_only: true
+    tmpfs: ["/tmp:size=32m", "/opt/web/.next/cache:size=64m,uid=1000"]
+    init: true
+    mem_limit: 256m
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
   proxy:
     image: nginx:1.30.9-alpine
-    ports: ["127.0.0.1:${HTTP_PORT:-8090}:8080"]
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8090}:8080"
+      - "127.0.0.1:${PORTAL_PORT:-8091}:8081"
     volumes: ["./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]
     networks: [edge]
     mem_limit: 64m
@@ -237,7 +267,8 @@ networks:
     internal: true
   engine-data:
     internal: true
-  # Where the CMS worker meets the engine API. Not reachable from the proxy.
+  # Where the CMS worker and the portal meet the engine API. Not reachable from
+  # the proxy.
   integration:
     internal: true
 

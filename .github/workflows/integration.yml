@@ -32,10 +32,14 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/data-intelligence-engine
           path: data-intelligence-engine
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/data-intelligence-web
+          path: data-intelligence-web
       - name: Create .env
         run: sh scripts/init-env.sh
       - name: Install from exported configuration
-        run: docker compose up -d --build --wait proxy engine-api engine-worker cms-worker opensearch
+        run: docker compose up -d --build --wait proxy engine-api engine-worker cms-worker opensearch web
       - name: Configuration matches the export
         run: docker compose exec -T cms dr config:status 2>&1 | tee /dev/stderr | grep 'No differences'
       - name: Smoke test
