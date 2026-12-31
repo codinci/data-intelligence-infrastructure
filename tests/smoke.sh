@@ -258,24 +258,28 @@ else
       cp "$jar.old" "$jar"
       check "the cookie of the CMS does not open what is for the portal" 403 "$(status -b "$jar.author" "$base/portal/reader")"
       rival="$portal/documents/dataset/$RIVAL_UUID"
+      part() { # Whether one page has a text, if it also has what everybody sees. Otherwise it is broken.
+        case "$(curl -s -f -b "$jar.$1" "$portal$2" || echo failed)" in
+          *failed) echo broken ;; *"$4"*) echo yes ;; *"$3"*) echo no ;; *) echo broken ;;
+        esac
+      }
       sees() { # What somebody sees of the restricted report: search, page, file, figure, contradiction.
-        for part in \
-          "$(curl -s -b "$jar.$1" "$portal/?q=600" | grep -q smoke-rival && echo found)" \
+        echo "$(part "$1" '/?q=smoke' smoke-forest smoke-rival)" \
           "$(status -b "$jar.$1" "$rival")" \
           "$(status -L -b "$jar.$1" "$rival/source")" \
-          "$(curl -s -b "$jar.$1" "$portal/figures.csv?place=KE" | grep -c ',restricted,')" \
-          "$(curl -s -b "$jar.$1" "$portal/compare?measure=environment.forest_cover.area" | grep -q 'Sources disagree' && echo disagree)"
-        do printf '%s ' "$part"; done
+          "$(part "$1" '/figures.csv?place=KE' smoke-forest ,restricted,)" \
+          "$(part "$1" '/compare?measure=environment.forest_cover.area' 'Kenya: 500 (2020)' 'Sources disagree')"
       }
+      knows() { curl -s -b "$jar.$1" "$portal/" | grep -q "smoke-$1" && echo yes || echo no; }
       for who in author researcher reviewer editor; do
         signed=$(curl -s -L -b "$jar.$who" -c "$jar.$who" -o /dev/null -w '%{url_effective}' "$portal/sign-in?to=/figures")
         check "the $who signs in to the portal" "$portal/figures" "$signed"
-        check "which knows the name" yes "$(curl -s -b "$jar.$who" "$portal/" | grep -q "smoke-$who" && echo yes || echo no)"
+        check "which knows the name" yes "$(knows "$who")"
       done
-      check "the author sees the own restricted report" "found 200 200 1 disagree " "$(sees author)"
-      check "a researcher sees nothing of it" " 404 404 0  " "$(sees researcher)"
-      check "a reviewer sees it" "found 200 200 1 disagree " "$(sees reviewer)"
-      check "and an editor" "found 200 200 1 disagree " "$(sees editor)"
+      check "the author sees the own restricted report" "yes 200 200 yes yes" "$(sees author)"
+      check "a researcher sees nothing of it" "no 404 404 no no" "$(sees researcher)"
+      check "a reviewer sees it" "yes 200 200 yes yes" "$(sees reviewer)"
+      check "and an editor" "yes 200 200 yes yes" "$(sees editor)"
       check "a visitor still sees nothing" "404 no" "$(status "$rival") $(on '/?q=600' smoke-rival)"
       token=$(awk '$6 == "nuruiq-session" { print $7 }' "$jar.editor")
       bearer() { status -H "Authorization: Bearer $token" "$@"; }
@@ -286,7 +290,8 @@ else
       fixtures demote >/dev/null
       check "who loses a role is asked to sign in again" "$portal/session?to=%2F" "$(curl -s -L -b "$jar.reviewer" -o /dev/null -w '%{url_effective}' "$portal/")"
       curl -s -L -b "$jar.reviewer" -c "$jar.reviewer" -o /dev/null "$portal/sign-in"
-      check "and then sees no more than others" " 404 404 0  " "$(sees reviewer)"
+      check "and can do so" yes "$(knows reviewer)"
+      check "and then sees no more than others" "no 404 404 no no" "$(sees reviewer)"
       cp "$jar.author" "$jar.old"
       check "the author signs out" "$portal/session?out" "$(curl -s -L -d "" -b "$jar.author" -c "$jar.author" -o /dev/null -w '%{url_effective}' "$portal/sign-out" 2>/dev/null)"
       mv "$jar.old" "$jar.author"
