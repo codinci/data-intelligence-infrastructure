@@ -15,7 +15,7 @@ fixtures() {
     sh -c 'cat > /tmp/fixtures.php && dr --url=http://localhost php:script /tmp/fixtures.php' < tests/fixtures.php
 }
 cleanup() {
-  rm -f "$jar" "$jar.out"
+  rm -f "$jar" "$jar.out" "$jar.reviewer" "$jar.editor"
   if [ -n "${worker_stopped:-}" ]; then docker compose start cms-worker >/dev/null 2>&1 || true; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
@@ -74,6 +74,8 @@ state() {
 
 # A reviewer approves from the document page, without permission to edit it.
 sign_in "$REVIEWER_LOGIN"
+# The link works only once.
+cp "$jar" "$jar.reviewer"
 check "reviewer sees the restricted document" 200 "$(status -b "$jar" "$base/node/$RESTRICTED_NID")"
 check "reviewer cannot edit" 403 "$(status -b "$jar" "$base/node/$REVIEW_NID/edit")"
 moderation=content_moderation_entity_moderation_form
@@ -138,6 +140,40 @@ else
   again
   check "a file that the engine lost is sent again" completed "$(settled "$WORD_NID")"
   check "and read by a third job" "3|1|completed|completed" "$(jobs)"
+
+  # Figures: found once, checked by a person, and never shown to those who may not see them.
+  figure() { sql "SELECT string_agg(concat_ws(' ', o.indicator_key, o.measure_key, trim_scale(o.value), o.unit, o.period, o.place_code, o.status), '/') FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id = '$FOREST_UUID'"; }
+  check "a report with a figure is processed" completed "$(settled "$FOREST_NID")"
+  check "and so is one that contradicts it" completed "$(settled "$RIVAL_NID")"
+  found="environment.forest_cover area 500 ha [2020-01-01,2021-01-01) KE"
+  check "the figure is stored, and nothing for a missing value" "$found accepted" "$(figure)"
+  figures="$base/node/$FOREST_NID/figures"
+  shows() { # Whether the page has a text. The second argument is how often to look.
+    for _ in $(seq "${2:-1}"); do
+      case "$(curl -s -b "$jar" "$figures?show=all")" in *"$1"*) echo yes; return ;; esac
+      sleep 3
+    done
+    echo no
+  }
+  cp "$jar" "$jar.editor"
+  sign_in "$RESEARCHER_LOGIN"
+  check "a researcher sees the figure" yes "$(shows '500 ha' 20)"
+  check "but not that a restricted report says something else" no "$(shows '600 ha')"
+  check "and cannot decide" no "$(shows 'value="Confirm"')"
+  check "the public does not see the page" 403 "$(status "$figures")"
+  cp "$jar.reviewer" "$jar"
+  check "a reviewer sees the contradiction" yes "$(shows '600 ha' 20)"
+  id=$(sql "SELECT o.id FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id = '$FOREST_UUID'" | tr -d '[:space:]')
+  submit "$figures?show=all" "$jar" nuruiq_ingestion_figures Confirm "figures[$id]=$id" confirmed=Confirm
+  for _ in $(seq 20); do
+    case "$(figure)" in *confirmed) break ;; esac
+    sleep 3
+  done
+  check "the engine hears what the reviewer decided" "$found confirmed" "$(figure)"
+  cp "$jar.editor" "$jar"
+  submit "$base/admin/content/documents/$FOREST_NID/process" "$jar" nuruiq_ingestion_process_again 'Process again'
+  check "the report is read again" completed "$(settled "$FOREST_NID")"
+  check "and the decision still holds" "$found confirmed" "$(figure)"
 
   docker compose restart redis >/dev/null 2>&1
   nonce=$(sql "SELECT nonce FROM used_nonce LIMIT 1" | wc -c)
@@ -210,7 +246,8 @@ if [ -n "$engine" ]; then
   check "and nothing older is left" "1|restricted" "$(sql "SELECT count(*), min(access_level) FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.id = '$PUBLIC_UUID'")"
 
   fixtures delete >/dev/null
-  check "deleting removes them as well" 0 "$(gone "$ids")"
+  check "deleting removes them as well" 0 "$(gone "$ids, '$FOREST_UUID', '$RIVAL_UUID'")"
+  check "with their figures" 0 "$(sql "SELECT count(*) FROM observation o JOIN document_version v ON v.id = o.version_id WHERE v.document_id IN ('$FOREST_UUID', '$RIVAL_UUID')" | tr -d '[:space:]')"
 fi
 
 if [ "$failed" -eq 0 ]; then
