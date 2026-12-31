@@ -1,7 +1,7 @@
 name: nuruiq
 
-# The CMS always runs. The "engine" profile adds document processing; it is on
-# unless COMPOSE_PROFILES in .env is empty.
+# The CMS always runs. The profile "engine" adds document processing, and "search"
+# adds OpenSearch. COMPOSE_PROFILES in .env turns them on.
 
 x-cms: &cms
   image: nuruiq/cms:dev
@@ -39,6 +39,9 @@ x-engine: &engine
     ENGINE_DATABASE_URL: postgresql+psycopg://engine:${ENGINE_DB_PASSWORD:-}@postgres/engine
     ENGINE_REDIS_URL: redis://redis:6379/0
     ENGINE_INGESTION_KEYS: cms:${INGESTION_SECRET:-}
+    # For the server of the portal. Opens the search and nothing else.
+    ENGINE_PORTAL_KEYS: ${PORTAL_SECRET:+portal:$PORTAL_SECRET}
+    ENGINE_SEARCH_URL: ${ENGINE_SEARCH_URL:-}
   volumes: ["engine-files:/var/lib/engine/files"]
   # No route out. Files are hostile input, so the parser cannot call home.
   networks: [engine-data]
@@ -142,6 +145,34 @@ services:
       timeout: 3s
       retries: 30
 
+  # A copy of what PostgreSQL has. The engine builds it again if it is lost, so
+  # nothing waits for it to start.
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    profiles: [search]
+    environment:
+      discovery.type: single-node
+      # No sign-in, like Redis: only the engine is in this network.
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      plugins.security.disabled: "true"
+      # Only the engine makes indices, with their structure.
+      action.auto_create_index: "false"
+      # On a disk that is 95% full, OpenSearch would refuse to write.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: ["search-data:/usr/share/opensearch/data"]
+    networks: [engine-data]
+    mem_limit: 1280m
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
   engine-migrate:
     <<: *engine
     command: ["alembic", "upgrade", "head"]
@@ -213,6 +244,7 @@ networks:
 volumes:
   postgres-data:
   engine-files:
+  search-data:
   mariadb-data:
   cms-public:
   cms-private:

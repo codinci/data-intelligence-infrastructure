@@ -22,8 +22,9 @@ docker compose down --volumes    # DELETES the database and all documents
 | `engine-worker` (Celery) | Nothing connects to it | 512 MB |
 | `engine-migrate` | Runs once per start, then exits | 128 MB |
 | `postgres`, `redis` | Only by the engine | 256 MB, 96 MB |
+| `opensearch` | Only by the engine | 1.25 GB |
 
-Everything from `cms-worker` down belongs to the `engine` profile. For the CMS alone, empty `COMPOSE_PROFILES` in `.env`.
+Everything from `cms-worker` to `redis` belongs to the profile `engine`, and `opensearch` to `search`. `COMPOSE_PROFILES` in `.env` turns them on; empty it for the CMS alone. In an `.env` from before the search, set it to `engine,search` yourself.
 
 Change `HTTP_PORT` in `.env` if 8090 is taken. Changing a database password in `.env` does not change it in an existing volume.
 

@@ -23,6 +23,7 @@ trap cleanup EXIT
 
 # The engine is optional, but if .env asks for it, a stopped engine is a failure.
 engine=$(grep '^COMPOSE_PROFILES=.*engine' .env || true)
+search=$(grep '^COMPOSE_PROFILES=.*search' .env || true)
 sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
 
 check() { # description, expected, actual
@@ -36,6 +37,16 @@ check() { # description, expected, actual
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 via_proxy() { echo "$base/$(echo "$1" | sed 's#^[a-z]*://[^/]*/##')"; }
 count() { grep -c "$1" || true; }
+
+found() { docker compose exec -T engine-api python - "$1" < tests/search.py 2>&1 | tail -1 | tr -d '\r'; }
+finds() { # Waits until a search has this result. Prints the last one.
+  for _ in $(seq 40); do
+    result=$(found "$1")
+    if [ "$result" = "$2" ]; then break; fi
+    sleep 3
+  done
+  echo "$result"
+}
 
 variables=$(fixtures create | grep -E '^[A-Z_]+=')
 eval "$variables"
@@ -186,6 +197,33 @@ else
   check "which gives the figure a new ID" yes "$([ "$(figure_id)" != "$id" ] && echo yes || echo no)"
   check "and the decision still holds" "$found confirmed" "$(figure)"
 
+  if [ -z "$search" ]; then
+    echo "skip  search: COMPOSE_PROFILES has no search"
+  else
+    # The restricted one has the same words. "600" and "restricted" are only in its text or title.
+    check "a report is found by its text" "1|smoke-forest|dataset:1" "$(finds 'forest area' '1|smoke-forest|dataset:1')"
+    check "a Word file and a PDF file too" "2|smoke-pdf,smoke-word|dataset:2" "$(finds '"level was"' '2|smoke-pdf,smoke-word|dataset:2')"
+    check "and the first document" "1|smoke-public|dataset:1" "$(finds '"public 2020"' '1|smoke-public|dataset:1')"
+    # A document that waits is not found either, so that alone would prove nothing.
+    for _ in $(seq 20); do
+      waiting=$(sql 'SELECT count(*) FROM search_change' | tr -d '[:space:]')
+      if [ "$waiting" = 0 ]; then break; fi
+      sleep 3
+    done
+    check "no document waits for the index" 0 "$waiting"
+    check "no search finds the text of a restricted report" "0||" "$(found 600)"
+    check "nor its title" "0||" "$(found restricted)"
+    docker compose exec -T engine-worker python -c "
+from nuruiq_engine.config import get_settings
+from nuruiq_engine.search_index import OpenSearch
+with OpenSearch(get_settings().search_url, 30) as client:
+    for index in client.indices():
+        client.drop(index.name)" >/dev/null
+    check "without an index there is no answer" 503 "$(found 'forest area')"
+    check "the engine builds a lost index again" "1|smoke-forest|dataset:1" "$(finds 'forest area' '1|smoke-forest|dataset:1')"
+    check "still without the restricted report" "0||" "$(found 600)"
+  fi
+
   docker compose restart redis >/dev/null 2>&1
   nonce=$(sql "SELECT nonce FROM used_nonce LIMIT 1" | wc -c)
   check "used nonces survive a restart of Redis" 33 "$((nonce))"
@@ -258,10 +296,18 @@ if [ -n "$engine" ]; then
 
   # Without the versions, nothing would tell whose figures are left.
   versions=$(sql "SELECT string_agg(id::text, ',') FROM document_version WHERE document_id IN ('$FOREST_UUID', '$RIVAL_UUID')" | tr -d '[:space:]')
+  if [ -n "$search" ]; then
+    check "a search finds the report until it is deleted" "1|smoke-forest|dataset:1" "$(finds 'forest area' '1|smoke-forest|dataset:1')"
+    check "but not the one that became restricted" "0||" "$(found '"public 2020"')"
+  fi
   figures_left() { sql "SELECT count(*) FROM observation WHERE version_id IN ($versions)" | tr -d '[:space:]'; }
   check "both reports have a figure" 2 "$(figures_left)"
   fixtures delete >/dev/null
   check "deleting removes them as well" 0 "$(gone "$ids, '$FOREST_UUID', '$RIVAL_UUID'")"
+  if [ -n "$search" ]; then
+    # At once: the engine has forgotten it, whether the index knows that or not.
+    check "and no search finds them" "0||" "$(found 'forest area')"
+  fi
   check "with their figures" 0 "$(figures_left)"
   check "and what was decided about them" 0 "$(sql "SELECT count(*) FROM observation_review WHERE document_id = '$FOREST_UUID'" | tr -d '[:space:]')"
 fi
