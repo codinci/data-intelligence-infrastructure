@@ -245,6 +245,7 @@ else
       check "the page of the document shows the figure" yes "$(on "/documents/dataset/$FOREST_UUID" 'class="figures"')"
       check "and its source opens the file" 200 "$(status -L "$portal/documents/dataset/$FOREST_UUID/source")"
       check "but not that of the restricted report" 404 "$(status -L "$portal/documents/dataset/$RIVAL_UUID/source")"
+      check "the overview has what the domain pack chose" yes "$(on /overview 'Forest as a share of the land area')"
       check "the portal does not reach a database" closed "$(docker compose exec -T web node -e "
         const nets = ['mariadb:3306', 'postgres:5432', 'opensearch:9200'].map((one) => one.split(':'));
         Promise.any(nets.map(([host, port]) => new Promise((yes, no) => {
