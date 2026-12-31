@@ -227,7 +227,7 @@ services:
       PORTAL_KEY_ID: portal
       PORTAL_SECRET: ${PORTAL_SECRET:-}
       CMS_URL: http://cms:8080
-      CMS_PUBLIC_URL: ${CMS_PUBLIC_URL:-http://localhost:8090}
+      CMS_PUBLIC_URL: ${CMS_PUBLIC_URL:-http://localhost:${HTTP_PORT:-8090}}
     networks: [edge, integration]
     read_only: true
     tmpfs: ["/tmp:size=32m", "/opt/web/.next/cache:size=64m,uid=1000"]

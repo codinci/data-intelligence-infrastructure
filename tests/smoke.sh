@@ -231,6 +231,8 @@ else
       check "nor in the list of all" no "$(on '/' smoke-rival)"
       check "which has the public ones" yes "$(on '/' smoke-pdf)"
       check "a document has a page" yes "$(on "/documents/dataset/$FOREST_UUID" 'smoke-forest.csv')"
+      file=$(curl -s "$portal/documents/dataset/$FOREST_UUID" | grep -o 'href="[^"]*smoke-forest[^"]*"' | head -1 | cut -d'"' -f2)
+      check "with a link that opens the file" 200 "$(status "$file")"
       check "a restricted one has none" 404 "$(status "$portal/documents/dataset/$RIVAL_UUID")"
       check "which does not say that it exists" no "$(on "/documents/dataset/$RIVAL_UUID" smoke-rival)"
       check "the portal does not reach a database" closed "$(docker compose exec -T web node -e "
