@@ -5,7 +5,7 @@ The Compose stack, reverse proxy and cross-service tests.
 ```sh
 sh scripts/init-env.sh           # creates .env with random secrets; after an update, adds new ones
 docker compose up -d --build
-sh tests/smoke.sh                # creates and removes content named smoke-*
+sh tests/smoke.sh                # creates and removes content named smoke-*, and has the search index rebuilt
 docker compose logs -f cms
 docker compose down              # keeps the data
 docker compose down --volumes    # DELETES the database and all documents
@@ -24,7 +24,7 @@ docker compose down --volumes    # DELETES the database and all documents
 | `postgres`, `redis` | Only by the engine | 256 MB, 96 MB |
 | `opensearch` | Only by the engine | 1.25 GB |
 
-Everything from `cms-worker` to `redis` belongs to the profile `engine`, and `opensearch` to `search`. `COMPOSE_PROFILES` in `.env` turns them on; empty it for the CMS alone. In an `.env` from before the search, set it to `engine,search` yourself.
+Everything from `cms-worker` to `redis` belongs to the profile `engine`, and `opensearch` to `search`. `COMPOSE_PROFILES` in `.env` turns them on; empty it for the CMS alone. In an `.env` from before the search, set it to `engine,search` yourself, or empty `ENGINE_SEARCH_URL` to stay without: `init-env.sh` changes no existing value.
 
 Change `HTTP_PORT` in `.env` if 8090 is taken. Changing a database password in `.env` does not change it in an existing volume.
 

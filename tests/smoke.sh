@@ -17,6 +17,7 @@ fixtures() {
 cleanup() {
   rm -f "$jar" "$jar.out" "$jar.reviewer" "$jar.editor"
   if [ -n "${worker_stopped:-}" ]; then docker compose start cms-worker >/dev/null 2>&1 || true; fi
+  if [ -n "${worker_paused:-}" ]; then docker compose unpause engine-worker >/dev/null 2>&1 || true; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
 trap cleanup EXIT
@@ -213,13 +214,18 @@ else
     check "no document waits for the index" 0 "$waiting"
     check "no search finds the text of a restricted report" "0||" "$(found 600)"
     check "nor its title" "0||" "$(found restricted)"
-    docker compose exec -T engine-worker python -c "
+    # Paused, or it could have built a new one before we look.
+    worker_paused=1
+    docker compose pause engine-worker >/dev/null 2>&1
+    docker compose exec -T engine-api python -c "
 from nuruiq_engine.config import get_settings
 from nuruiq_engine.search_index import OpenSearch
 with OpenSearch(get_settings().search_url, 30) as client:
     for index in client.indices():
         client.drop(index.name)" >/dev/null
     check "without an index there is no answer" 503 "$(found 'forest area')"
+    docker compose unpause engine-worker >/dev/null 2>&1
+    worker_paused=
     check "the engine builds a lost index again" "1|smoke-forest|dataset:1" "$(finds 'forest area' '1|smoke-forest|dataset:1')"
     check "still without the restricted report" "0||" "$(found 600)"
   fi
