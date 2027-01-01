@@ -49,11 +49,21 @@ x-engine: &engine
     ENGINE_PORTAL_KEYS: ${PORTAL_SECRET:+portal:$PORTAL_SECRET}
     ENGINE_READER_KEYS: ${READER_SECRET:+cms:$READER_SECRET}
     ENGINE_SEARCH_URL: ${ENGINE_SEARCH_URL:-}
+    ENGINE_MODEL_URL: ${ENGINE_MODEL_URL:-}
+    ENGINE_MODEL_NAME: &model-name ${MODEL_NAME:-granite4.2:3b}
   volumes: ["engine-files:/var/lib/engine/files"]
   # No route out. Files are hostile input, so the parser cannot call home.
   networks: [engine-data]
   read_only: true
   tmpfs: ["/tmp:size=128m"]
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-model: &model
+  image: ollama/ollama:0.40.26
+  profiles: [ai]
+  volumes: ["model-data:/root/.ollama"]
   init: true
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
@@ -222,6 +232,58 @@ services:
       start_period: 60s
       start_interval: 10s
 
+  # Reads passages of documents, also of restricted ones, so it has no route out.
+  model:
+    <<: *model
+    # "nvidia" for a graphics card. Without one, an answer takes minutes.
+    runtime: ${MODEL_RUNTIME:-runc}
+    environment:
+      MODEL_NAME: *model-name
+      # It has room for one model and one question.
+      OLLAMA_MAX_LOADED_MODELS: 1
+      OLLAMA_NUM_PARALLEL: 1
+      # Otherwise it keeps every prompt, and with it restricted text, in up to 8 GB of memory.
+      LLAMA_ARG_CACHE_RAM: 0
+      # Loading it again takes up to a minute.
+      OLLAMA_KEEP_ALIVE: ${MODEL_KEEP_ALIVE:-30m}
+    networks: [engine-data]
+    mem_limit: 3g
+    restart: unless-stopped
+    depends_on:
+      model-download: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "ollama show \"$$MODEL_NAME\" >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # Gets the model once, and never sees a document.
+  model-download:
+    <<: *model
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        ollama serve 2>/dev/null &
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama show "$$MODEL_NAME" >/dev/null 2>&1 || ollama pull "$$MODEL_NAME"
+    environment:
+      MODEL_NAME: *model-name
+    networks: [download]
+    mem_limit: 512m
+    restart: "no"
+
+  # For the smoke test, where no model is installed. It understands nothing.
+  model-stand-in:
+    <<: *engine
+    profiles: [test]
+    command: ["python", "/model.py"]
+    environment: {}
+    volumes: ["./tests/model.py:/model.py:ro"]
+    networks:
+      engine-data: { aliases: [model] }
+    mem_limit: 64m
+
   # Only its server talks to the engine and the CMS, never a browser.
   web:
     image: nuruiq/web:${WEB_BUILD_TARGET:-prod}
@@ -280,11 +342,14 @@ networks:
   # the proxy.
   integration:
     internal: true
+  # With a route out, and nobody in it but the download of the model.
+  download:
 
 volumes:
   postgres-data:
   engine-files:
   search-data:
+  model-data:
   mariadb-data:
   cms-public:
   cms-private:
