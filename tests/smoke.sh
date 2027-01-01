@@ -15,7 +15,7 @@ fixtures() {
     sh -c 'cat > /tmp/fixtures.php && dr --url=http://localhost php:script /tmp/fixtures.php' < tests/fixtures.php
 }
 cleanup() {
-  rm -f "$jar" "$jar.out" "$jar.reviewer" "$jar.editor"
+  rm -f "$jar" "$jar.out" "$jar.reviewer" "$jar.editor" "$jar.researcher" "$jar.author" "$jar.old"
   if [ -n "${worker_stopped:-}" ]; then docker compose start cms-worker >/dev/null 2>&1 || true; fi
   if [ -n "${worker_paused:-}" ]; then docker compose unpause engine-worker >/dev/null 2>&1 || true; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
@@ -177,6 +177,7 @@ else
   check "a reviewer sees the contradiction" yes "$(shows '600 ha' 20)"
   check "and in which report it is" yes "$(shows 'smoke-rival')"
   sign_in "$RESEARCHER_LOGIN"
+  cp "$jar" "$jar.researcher"
   check "a researcher may see the page" 200 "$(status -b "$jar" "$figures?show=all")"
   check "and the figure" yes "$(shows '500 ha')"
   for secret in '600 ha' smoke-rival 'Another document says'; do
@@ -249,6 +250,55 @@ else
       # Kenya has 500 ha from a public report, and 600 from a restricted one.
       compared=$(curl -s "$portal/compare?measure=environment.forest_cover.area&country=KE")
       check "the comparison shows the public figure, and no contradiction with a restricted one" yes "$(case "$compared" in *'Sources disagree'*) echo leak ;; *'Kenya: 500 (2020)'*) echo yes ;; *) echo no ;; esac)"
+
+      # Now with accounts of the CMS. The restricted report belongs to the author.
+      cp "$jar" "$jar.old"
+      sign_in "$AUTHOR_LOGIN"
+      cp "$jar" "$jar.author"
+      cp "$jar.old" "$jar"
+      check "the cookie of the CMS does not open what is for the portal" 403 "$(status -b "$jar.author" "$base/portal/reader")"
+      rival="$portal/documents/dataset/$RIVAL_UUID"
+      part() { # Whether one page has a text, if it also has what everybody sees. Otherwise it is broken.
+        case "$(curl -s -f -b "$jar.$1" "$portal$2" || echo failed)" in
+          *failed) echo broken ;;
+          *"$3"*"$4"* | *"$4"*"$3"*) echo yes ;;
+          *"$3"*) echo no ;;
+          *) echo broken ;;
+        esac
+      }
+      sees() { # What somebody sees of the restricted report: search, page, file, figure, contradiction.
+        echo "$(part "$1" '/?q=smoke' smoke-forest smoke-rival)" \
+          "$(status -b "$jar.$1" "$rival")" \
+          "$(status -L -b "$jar.$1" "$rival/source")" \
+          "$(part "$1" '/figures.csv?place=KE' smoke-forest ,restricted,)" \
+          "$(part "$1" '/compare?measure=environment.forest_cover.area' 'Kenya: ' 'Sources disagree')"
+      }
+      knows() { curl -s -b "$jar.$1" "$portal/" | grep -q "smoke-$1" && echo yes || echo no; }
+      for who in author researcher reviewer editor; do
+        signed=$(curl -s -L -b "$jar.$who" -c "$jar.$who" -o /dev/null -w '%{url_effective}' "$portal/sign-in?to=/figures")
+        check "the $who signs in to the portal" "$portal/figures" "$signed"
+        check "which knows the name" yes "$(knows "$who")"
+      done
+      check "the author sees the own restricted report" "yes 200 200 yes yes" "$(sees author)"
+      check "a researcher sees nothing of it" "no 404 404 no no" "$(sees researcher)"
+      check "a reviewer sees it" "yes 200 200 yes yes" "$(sees reviewer)"
+      check "and an editor" "yes 200 200 yes yes" "$(sees editor)"
+      check "a visitor still sees nothing" "404 no" "$(status "$rival") $(on '/?q=600' smoke-rival)"
+      token=$(awk '$6 == "nuruiq-session" { print $7 }' "$jar.editor")
+      bearer() { status -H "Authorization: Bearer $token" "$@"; }
+      check "a stolen token of an editor reads" 200 "$(bearer "$base/jsonapi/node/dataset/$RIVAL_UUID")"
+      check "but does not edit" 403 "$(bearer "$base/node/$FOREST_NID/edit")"
+      check "nor open the administration" 403 "$(bearer "$base/admin/content")"
+      check "the portal cannot sign for a reader" no "$(docker compose exec -T web sh -c 'if env | grep -q READER; then echo yes; else echo no; fi' | tr -d '\r')"
+      fixtures demote >/dev/null
+      check "who loses a role is asked to sign in again" "$portal/session?to=%2F" "$(curl -s -L -b "$jar.reviewer" -o /dev/null -w '%{url_effective}' "$portal/")"
+      curl -s -L -b "$jar.reviewer" -c "$jar.reviewer" -o /dev/null "$portal/sign-in"
+      check "and can do so" yes "$(knows reviewer)"
+      check "and then sees no more than others" "no 404 404 no no" "$(sees reviewer)"
+      cp "$jar.author" "$jar.old"
+      check "the author signs out" "$portal/session?out" "$(curl -s -L -d "" -b "$jar.author" -c "$jar.author" -o /dev/null -w '%{url_effective}' "$portal/sign-out" 2>/dev/null)"
+      mv "$jar.old" "$jar.author"
+      check "which ends the session for copies of the cookie too" "$portal/session?to=%2F" "$(curl -s -L -b "$jar.author" -o /dev/null -w '%{url_effective}' "$portal/")"
       check "the portal does not reach a database" closed "$(docker compose exec -T web node -e "
         const nets = ['mariadb:3306', 'postgres:5432', 'opensearch:9200'].map((one) => one.split(':'));
         Promise.any(nets.map(([host, port]) => new Promise((yes, no) => {

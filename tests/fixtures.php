@@ -3,7 +3,7 @@
 /**
  * @file
  * Smoke test fixtures. Run with `dr php:script`,
- * SMOKE_ACTION=create|status|restrict|restrict-slowly|resave|archive|delete.
+ * SMOKE_ACTION=create|status|restrict|restrict-slowly|resave|archive|demote|delete.
  *
  * Everything is prefixed "smoke-", and only that is ever deleted.
  */
@@ -28,6 +28,10 @@ if (getenv('SMOKE_ACTION') === 'resave') {
 }
 if (getenv('SMOKE_ACTION') === 'archive') {
   $manager->getStorage('node')->load(getenv('SMOKE_NID'))->set('moderation_state', 'archived')->save();
+  return;
+}
+if (getenv('SMOKE_ACTION') === 'demote') {
+  user_load_by_name('smoke-reviewer')->removeRole('reviewer')->save();
   return;
 }
 if (in_array(getenv('SMOKE_ACTION'), ['restrict', 'restrict-slowly'], TRUE)) {
@@ -70,10 +74,12 @@ if (getenv('SMOKE_ACTION') !== 'create') {
 }
 
 $out = [];
-foreach (['reviewer', 'editor', 'researcher'] as $role) {
-  $account = User::create(['name' => "smoke-$role", 'status' => 1, 'roles' => [$role]]);
-  $account->save();
-  $out[strtoupper($role) . '_LOGIN'] = user_pass_reset_url($account);
+$accounts = [];
+// The author is a researcher too, who owns the restricted report.
+foreach (['reviewer' => 'reviewer', 'editor' => 'editor', 'researcher' => 'researcher', 'author' => 'researcher'] as $name => $role) {
+  $accounts[$name] = User::create(['name' => "smoke-$name", 'status' => 1, 'roles' => [$role]]);
+  $accounts[$name]->save();
+  $out[strtoupper($name) . '_LOGIN'] = user_pass_reset_url($accounts[$name]);
 }
 $countries = array_values($manager->getStorage('taxonomy_term')->getQuery()
   ->accessCheck(FALSE)->condition('vid', 'country')->sort('tid')->range(0, 2)->execute());
@@ -145,7 +151,7 @@ foreach (['public' => 'published', 'restricted' => 'published', 'review' => 'edi
   $node = Node::create([
     'type' => 'dataset',
     'title' => "smoke-$name",
-    'uid' => 1,
+    'uid' => $name === 'rival' ? $accounts['author']->id() : 1,
     'field_access_level' => in_array($name, ['restricted', 'rival'], TRUE) ? 'restricted' : 'public',
     'field_document' => $file,
     // Fill many widgets, so that the edit form has something to get wrong.
