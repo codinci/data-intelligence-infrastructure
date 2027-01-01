@@ -264,10 +264,11 @@ else
           if docker compose exec -T model-stand-in sh -c 'test -e /tmp/prompts' 2>/dev/null; then break; fi
           sleep 1
         done
-        check "an answer quotes the public report" yes "$(on "$ask" 'Kenya | 2020 | 500')"
       fi
-      check "the model read the public report" yes "$(on "$ask" smoke-forest)"
-      check "but not the restricted one" no "$(on "$ask" smoke-rival)"
+      answered=$(curl -s "$portal$ask")
+      said() { case "$answered" in *"$1"*) echo yes ;; *) echo no ;; esac; }
+      check "an answer quotes the public report, and the model did not read the restricted one" "yes yes no no" \
+        "$(said 'Kenya | 2020 | 500') $(said smoke-forest) $(said 'Kenya | 2020 | 600') $(said smoke-rival)"
 
       # Now with accounts of the CMS. The restricted report belongs to the author.
       cp "$jar" "$jar.old"
@@ -304,9 +305,9 @@ else
       check "the model reads it for the author and a reviewer, but not for a researcher" "yes yes no" \
         "$(part author "$ask" smoke-forest smoke-rival) $(part reviewer "$ask" smoke-forest smoke-rival) $(part researcher "$ask" smoke-forest smoke-rival)"
       if [ -n "${stand_in:-}" ]; then
-        # Six questions so far, and two of them by people who may see the restricted report.
+        # Four questions so far, and two of them by people who may see the restricted report.
         prompts() { docker compose exec -T model-stand-in sh -c "grep -cF '$1' /tmp/prompts" | tr -d '\r'; }
-        check "no other prompt had the restricted report" "6 2" "$(prompts '| 500') $(prompts '| 600')"
+        check "no other prompt had the restricted report" "4 2" "$(prompts '| 500') $(prompts '| 600')"
         docker compose rm -sf model-stand-in >/dev/null 2>&1
         stand_in=
       fi

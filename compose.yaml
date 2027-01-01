@@ -235,7 +235,7 @@ services:
   # Reads passages of documents, also of restricted ones, so it has no route out.
   model:
     <<: *model
-    # "nvidia" for a graphics card. Without one, an answer takes minutes.
+    # "nvidia" for a graphics card. Not tried without one: the engine waits 90 seconds.
     runtime: ${MODEL_RUNTIME:-runc}
     # The first long prompt takes three minutes, with loading the model. So that
     # happens now, and not at the first question.
@@ -244,7 +244,11 @@ services:
       - |
         echo no > /tmp/ready
         (until ollama list >/dev/null 2>&1; do sleep 1; done
-         ollama run "$$MODEL_NAME" "$$(yes 'It rained in May.' | head -n 400)" >/dev/null 2>&1
+         until ollama run "$$MODEL_NAME" "$$(yes 'It rained in May.' | head -n 400)" >/dev/null 2>/tmp/error; do
+           echo "The model did not reply. Next try in 30 seconds."
+           tail -n 3 /tmp/error
+           sleep 30
+         done
          echo yes > /tmp/ready) &
         exec ollama serve
     environment:

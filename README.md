@@ -36,11 +36,11 @@ sh scripts/init-env.sh
 CMS_CONFIG_IMPORT=true docker compose up -d --build   # discards configuration that you have not exported
 ```
 
-**Answers to questions** need the profile `ai`, which is off at first. It downloads 9 GB of program and 2 GB of model. In `.env`:
+**Answers to questions** need the profile `ai`, which is off at first. It downloads 9 GB of program and 2 GB of model. If your `.env` is older than this profile, run `sh scripts/init-env.sh` first. Then change in `.env`:
 
 ```sh
 COMPOSE_PROFILES=engine,search,web,ai
-MODEL_RUNTIME=nvidia    # only with such a graphics card; without one, an answer takes minutes
+MODEL_RUNTIME=nvidia    # not tried without such a graphics card; the engine waits 90 seconds for an answer
 ```
 
 Without it, the portal says that there are no answers, and the smoke test uses a stand-in.
