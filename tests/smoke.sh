@@ -17,6 +17,7 @@ fixtures() {
 cleanup() {
   rm -f "$jar" "$jar.out" "$jar.reviewer" "$jar.editor" "$jar.researcher" "$jar.author" "$jar.old"
   if [ -n "${worker_stopped:-}" ]; then docker compose start cms-worker >/dev/null 2>&1 || true; fi
+  if [ -n "${stand_in:-}" ]; then docker compose rm -sf model-stand-in >/dev/null 2>&1 || true; fi
   if [ -n "${worker_paused:-}" ]; then docker compose unpause engine-worker >/dev/null 2>&1 || true; fi
   fixtures delete >/dev/null || echo "Fixture cleanup failed" >&2
 }
@@ -26,6 +27,7 @@ trap cleanup EXIT
 engine=$(grep '^COMPOSE_PROFILES=.*engine' .env || true)
 search=$(grep '^COMPOSE_PROFILES=.*search' .env || true)
 web=$(grep '^COMPOSE_PROFILES=.*web' .env || true)
+ai=$(grep '^COMPOSE_PROFILES=.*ai' .env || true)
 portal_port=$(sed -n 's/^PORTAL_PORT=//p' .env)
 portal="http://localhost:${portal_port:-8091}"
 sql() { docker compose exec -T postgres psql -U engine -d engine -Atc "$1" | tr -d '\r'; }
@@ -251,6 +253,23 @@ else
       compared=$(curl -s "$portal/compare?measure=environment.forest_cover.area&country=KE")
       check "the comparison shows the public figure, and no contradiction with a restricted one" yes "$(case "$compared" in *'Sources disagree'*) echo leak ;; *'Kenya: 500 (2020)'*) echo yes ;; *) echo no ;; esac)"
 
+      # Questions. What the page names as read is what the model got.
+      ask='/ask?q=What+was+the+forest+area+of+Kenya+in+2020'
+      check "the portal has a page for questions" yes "$(on /ask 'Ask the reports')"
+      if [ -z "$ai" ]; then
+        check "which says if there is no model" yes "$(on "$ask" 'no answers at the moment')"
+        stand_in=1
+        docker compose up -d model-stand-in >/dev/null 2>&1
+        for _ in $(seq 20); do
+          if docker compose exec -T model-stand-in sh -c 'test -e /tmp/prompts' 2>/dev/null; then break; fi
+          sleep 1
+        done
+      fi
+      answered=$(curl -s "$portal$ask")
+      said() { case "$answered" in *"$1"*) echo yes ;; *) echo no ;; esac; }
+      check "an answer quotes the public report, and the model did not read the restricted one" "yes yes no no" \
+        "$(said 'Kenya | 2020 | 500') $(said smoke-forest) $(said 'Kenya | 2020 | 600') $(said smoke-rival)"
+
       # Now with accounts of the CMS. The restricted report belongs to the author.
       cp "$jar" "$jar.old"
       sign_in "$AUTHOR_LOGIN"
@@ -283,6 +302,15 @@ else
       check "a researcher sees nothing of it" "no 404 404 no no" "$(sees researcher)"
       check "a reviewer sees it" "yes 200 200 yes yes" "$(sees reviewer)"
       check "and an editor" "yes 200 200 yes yes" "$(sees editor)"
+      check "the model reads it for the author and a reviewer, but not for a researcher" "yes yes no" \
+        "$(part author "$ask" smoke-forest smoke-rival) $(part reviewer "$ask" smoke-forest smoke-rival) $(part researcher "$ask" smoke-forest smoke-rival)"
+      if [ -n "${stand_in:-}" ]; then
+        # Four questions so far, and two of them by people who may see the restricted report.
+        prompts() { docker compose exec -T model-stand-in sh -c "grep -cF '$1' /tmp/prompts" | tr -d '\r'; }
+        check "no other prompt had the restricted report" "4 2" "$(prompts '| 500') $(prompts '| 600')"
+        docker compose rm -sf model-stand-in >/dev/null 2>&1
+        stand_in=
+      fi
       check "a visitor still sees nothing" "404 no" "$(status "$rival") $(on '/?q=600' smoke-rival)"
       token=$(awk '$6 == "nuruiq-session" { print $7 }' "$jar.editor")
       bearer() { status -H "Authorization: Bearer $token" "$@"; }
